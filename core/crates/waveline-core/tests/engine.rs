@@ -305,13 +305,19 @@ fn player_plays_queue_and_reports_tracks_in_order() {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         match player.wait_event(Duration::from_millis(100)) {
-            Some(PlayerEvent::TrackChanged { queue_index }) => changes.push(queue_index),
+            Some(PlayerEvent::TrackChanged { queue_index, previous }) => {
+                if let Some(p) = previous {
+                    // Each 0.5 s track played to its end.
+                    assert!((p.played_secs - 0.5).abs() < 0.01, "{p:?}");
+                }
+                changes.push(queue_index)
+            }
             Some(PlayerEvent::QueueEnded) => break,
             _ => {}
         }
         assert!(std::time::Instant::now() < deadline, "timed out; changes so far {changes:?}");
     }
-    assert_eq!(changes, vec![Some(0), Some(1)]);
+    assert_eq!(changes, vec![Some(0), Some(1), None]);
     assert_eq!(player.status().state, PlaybackState::Stopped);
 }
 

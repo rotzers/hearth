@@ -63,7 +63,9 @@ pub struct PlayerStatus {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum PlayerEvent {
-    TrackChanged { queue_index: Option<usize> },
+    /// The audible track changed. `previous` says how far the last track got, so play history
+    /// can be recorded exactly (not by sampling the position).
+    TrackChanged { queue_index: Option<usize>, previous: Option<PreviousTrack> },
     StateChanged { state: PlaybackState },
     TrackFailed { queue_index: usize, error: String },
     QueueEnded,
@@ -71,6 +73,14 @@ pub enum PlayerEvent {
     /// The device went away (unplugged headphones, Bluetooth off). Playback was paused.
     OutputLost { reason: String },
     OutputChanged { format: AudioFormat, device: Option<String> },
+}
+
+/// How much of the track that just stopped being audible was heard.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct PreviousTrack {
+    pub queue_index: usize,
+    pub played_secs: f64,
+    pub duration_secs: Option<f64>,
 }
 
 enum Command {
@@ -93,7 +103,7 @@ enum Command {
     Shutdown,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Marker {
     frame: u64,
     queue_index: Option<usize>,
@@ -186,6 +196,8 @@ impl Player {
             buffer_ms: config.buffer_ms,
             state: PlaybackState::Stopped,
             announced: None,
+            last_marker: None,
+            interrupted: None,
             pending_end: None,
             pending_sleep: None,
             retry_output_at: None,
@@ -334,6 +346,10 @@ struct Worker {
     buffer_ms: u32,
     state: PlaybackState,
     announced: Option<Option<usize>>,
+    /// The marker of what is audible now (to measure how long it played).
+    last_marker: Option<Marker>,
+    /// Track cut short by a skip/stop flush: (queue index, position, duration).
+    interrupted: Option<(usize, f64, Option<f64>)>,
     /// Output frame at which the queue ended, once rendered.
     pending_end: Option<u64>,
     pending_sleep: Option<u64>,
@@ -429,7 +445,7 @@ impl Worker {
 
     fn update_audible(&mut self) {
         let played = self.shared.out.played_frames.load(Ordering::Acquire);
-        let (idx, changed) = {
+        let (marker, rate) = {
             let mut inner = self.shared.inner.lock();
             // Keep only the newest marker at or before the playback clock.
             while inner.markers.len() > 1 && inner.markers[1].frame <= played {
@@ -437,15 +453,34 @@ impl Worker {
             }
             inner.sleep_timer = self.renderer.sleep_timer();
             inner.sleep_remaining = self.renderer.sleep_remaining_secs();
-            let (idx, _, _) = self.shared.audible(&inner);
-            (idx, self.announced != Some(idx))
+            let rate = inner.output.map(|f| f.sample_rate).unwrap_or(44_100) as f64;
+            (inner.markers.iter().rev().find(|m| m.frame <= played).copied(), rate)
         };
-        if changed && (idx.is_some() || self.announced.is_some()) {
-            self.announced = Some(idx);
-            if idx.is_some() {
-                let _ = self.events.send(PlayerEvent::TrackChanged { queue_index: idx });
-            }
+        let Some(m) = marker else { return };
+        if self.last_marker == Some(m) {
+            return;
         }
+        let changed = self.announced != Some(m.queue_index);
+        if changed && (m.queue_index.is_some() || matches!(self.announced, Some(Some(_)))) {
+            let previous = match self.interrupted.take() {
+                Some((i, p, d)) if Some(i) != m.queue_index => Some(PreviousTrack { queue_index: i, played_secs: p, duration_secs: d }),
+                Some(_) => None,
+                None => self.last_marker.and_then(|old| {
+                    let i = old.queue_index?;
+                    let mut p = old.offset_secs + m.frame.saturating_sub(old.frame) as f64 / rate;
+                    if let Some(d) = old.duration_secs {
+                        p = p.min(d);
+                    }
+                    Some(PreviousTrack { queue_index: i, played_secs: p, duration_secs: old.duration_secs })
+                }),
+            };
+            self.announced = Some(m.queue_index);
+            let _ = self.events.send(PlayerEvent::TrackChanged { queue_index: m.queue_index, previous });
+        } else if self.interrupted.as_ref().map(|(i, _, _)| Some(*i) == m.queue_index).unwrap_or(false) {
+            // A seek within the same track, not a change.
+            self.interrupted = None;
+        }
+        self.last_marker = Some(m);
         if let Some(at) = self.pending_end {
             if played >= at {
                 self.pending_end = None;
@@ -480,10 +515,16 @@ impl Worker {
         while out.flush.load(Ordering::Acquire) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
+        let mut inner = self.shared.inner.lock();
+        if let (Some(i), pos, dur) = self.shared.audible(&inner) {
+            if self.interrupted.is_none() {
+                self.interrupted = Some((i, pos, dur));
+            }
+        }
         // Realign the playback clock with the renderer.
         out.played_frames.store(self.renderer.frames_out(), Ordering::Release);
-        let mut inner = self.shared.inner.lock();
         inner.markers.clear();
+        self.last_marker = None;
         self.pending_end = None;
         self.pending_sleep = None;
     }
@@ -640,6 +681,7 @@ impl Worker {
                     inner.device = device.clone();
                     inner.markers.clear();
                 }
+                self.last_marker = None;
                 self.drain_render_events();
                 let _ = self.events.send(PlayerEvent::OutputChanged { format: fmt, device });
             }

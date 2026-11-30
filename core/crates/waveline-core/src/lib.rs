@@ -3,12 +3,15 @@
 //! The Flutter app talks to this crate through [`api`]; the CLI in `waveline-cli` uses the same
 //! modules directly.
 
+pub mod api;
 pub mod decode;
 pub mod dsp;
 pub mod engine;
 pub mod library;
+pub mod lyrics;
 pub mod error;
 
+pub use api::Core;
 pub use error::{Error, Result};
 
 /// Version of the core library.

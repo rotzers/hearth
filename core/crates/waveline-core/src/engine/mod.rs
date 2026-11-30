@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use crate::dsp::eq::EqSettings;
 use crate::dsp::gain::{ReplayGainInfo, ReplayGainSettings};
 
-pub use player::{Backend, Player, PlayerConfig, PlayerEvent, PlayerStatus};
+pub use player::{Backend, PlaybackState, Player, PlayerConfig, PlayerEvent, PlayerStatus, PreviousTrack};
 pub use renderer::{RenderEvent, Renderer};
 
 /// One entry in the play queue.
