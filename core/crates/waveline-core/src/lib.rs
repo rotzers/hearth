@@ -6,6 +6,7 @@
 pub mod decode;
 pub mod dsp;
 pub mod engine;
+pub mod library;
 pub mod error;
 
 pub use error::{Error, Result};
