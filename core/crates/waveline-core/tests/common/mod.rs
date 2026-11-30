@@ -112,3 +112,21 @@ pub fn rms(a: &[f32]) -> f64 {
     }
     (a.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / a.len() as f64).sqrt()
 }
+
+/// A mono-in-stereo sine tone file of `secs` at 44.1 kHz.
+pub fn tone(freq: u32, secs: f64, ext: &str) -> PathBuf {
+    let path = fixtures_dir().join(format!("tone{freq}_{secs}.{ext}"));
+    if !path.exists() {
+        let src = format!("sine=frequency={freq}:sample_rate=44100:duration={secs}");
+        let codec: &[&str] = match ext {
+            "mp3" => &["-c:a", "libmp3lame", "-b:a", "192k"],
+            "opus" => &["-c:a", "libopus", "-b:a", "128k"],
+            _ => &["-c:a", "flac"],
+        };
+        let mut args: Vec<&str> = vec!["-f", "lavfi", "-i", &src, "-ac", "2", "-af", "volume=4"];
+        args.extend_from_slice(codec);
+        args.push(path.to_str().unwrap());
+        ffmpeg(&args);
+    }
+    path
+}
