@@ -1,0 +1,14 @@
+//! Waveline core: decoding, DSP, the playback engine and the music library.
+//!
+//! The Flutter app talks to this crate through [`api`]; the CLI in `waveline-cli` uses the same
+//! modules directly.
+
+pub mod decode;
+pub mod error;
+
+pub use error::{Error, Result};
+
+/// Version of the core library.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

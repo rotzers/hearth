@@ -1,0 +1,36 @@
+[package]
+name = "waveline-core"
+description = "Audio engine and music library core for the Waveline player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["output-cpal", "opus"]
+# Real audio output through the OS (WASAPI, CoreAudio, ALSA, AAudio).
+output-cpal = ["dep:cpal"]
+# Opus decoding through libopus (BSD-3-Clause).
+opus = ["dep:symphonia-adapter-libopus"]
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
+rtrb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+symphonia.workspace = true
+symphonia-adapter-libopus = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
+rubato.workspace = true
+ebur128.workspace = true
+lofty.workspace = true
+rusqlite.workspace = true
+walkdir.workspace = true
+hound.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,11 @@
+/core/target/
+/app/build/
+/app/.dart_tool/
+/app/rust/target/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+*.db
+*.db-journal
+/out/
