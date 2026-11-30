@@ -6,6 +6,7 @@ all-features = true
 
 [licenses]
 confidence-threshold = 0.9
+unused-allowed-license = "allow"
 allow = [
     "MIT",
     "MIT-0",

@@ -235,7 +235,9 @@ mod system {
                     Some(name) => host
                         .output_devices()
                         .ok()
-                        .and_then(|mut it| it.find(|d| d.description().map(|x| &x.to_string() == name).unwrap_or(false)))
+                        .and_then(|mut it| {
+                            it.find(|d| d.description().map(|x| &x.to_string() == name).unwrap_or(false))
+                        })
                         .or_else(|| host.default_output_device()),
                     None => host.default_output_device(),
                 };

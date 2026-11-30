@@ -31,9 +31,7 @@ pub fn parse_apo(name: &str, text: &str) -> Result<EqSettings> {
             continue; // Other APO commands (Include, Channel, Device...) are ignored.
         }
         let Some((_, spec)) = line.split_once(':') else { continue };
-        if let Some(band) = parse_filter(spec)
-            .map_err(|e| Error::Preset(format!("line {}: {e}", lineno + 1)))?
-        {
+        if let Some(band) = parse_filter(spec).map_err(|e| Error::Preset(format!("line {}: {e}", lineno + 1)))? {
             bands.push(band);
         }
     }

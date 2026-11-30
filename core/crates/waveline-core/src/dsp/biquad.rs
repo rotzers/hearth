@@ -32,7 +32,8 @@ impl Coeffs {
     /// Frequencies at or above 0.98 × Nyquist return the identity filter.
     pub fn design(kind: FilterKind, sample_rate: f64, freq: f64, gain_db: f64, q: f64) -> Coeffs {
         let nyquist = sample_rate / 2.0;
-        if !(freq > 0.0) || freq >= nyquist * 0.98 || !(q > 0.0) {
+        // NaN-safe: anything that is not a positive, sub-Nyquist frequency is bypassed.
+        if freq.is_nan() || freq <= 0.0 || freq >= nyquist * 0.98 || q.is_nan() || q <= 0.0 {
             return Coeffs::IDENTITY;
         }
         let a = 10f64.powf(gain_db / 40.0);
@@ -40,7 +41,9 @@ impl Coeffs {
         let (sin, cos) = w0.sin_cos();
         let alpha = sin / (2.0 * q);
         let (b0, b1, b2, a0, a1, a2) = match kind {
-            FilterKind::Peaking => (1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a),
+            FilterKind::Peaking => {
+                (1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a)
+            }
             FilterKind::LowShelf => {
                 let s = 2.0 * a.sqrt() * alpha;
                 (
@@ -63,8 +66,12 @@ impl Coeffs {
                     (a + 1.0) - (a - 1.0) * cos - s,
                 )
             }
-            FilterKind::LowPass => ((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
-            FilterKind::HighPass => ((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
+            FilterKind::LowPass => {
+                ((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+            }
+            FilterKind::HighPass => {
+                ((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+            }
             FilterKind::Notch => (1.0, -2.0 * cos, 1.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
             FilterKind::BandPass => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
         };

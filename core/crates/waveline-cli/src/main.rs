@@ -121,7 +121,8 @@ enum Cmd {
 }
 
 fn settings_from(o: &PlaybackArgs) -> Result<EngineSettings> {
-    let mut s = EngineSettings { crossfade_secs: o.crossfade, volume: o.volume, shuffle: o.shuffle, ..Default::default() };
+    let mut s =
+        EngineSettings { crossfade_secs: o.crossfade, volume: o.volume, shuffle: o.shuffle, ..Default::default() };
     s.repeat = if o.repeat { RepeatMode::All } else { RepeatMode::Off };
     s.replay_gain.mode = match o.replaygain {
         Rg::Off => ReplayGainMode::Off,
@@ -180,7 +181,10 @@ fn main() -> Result<()> {
                 let dec = Decoder::open(&f)?;
                 let tags = library::tags::read(&f, &Default::default()).ok();
                 println!("{}", f.display());
-                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "stream": dec.info(), "tags": tags }))?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "stream": dec.info(), "tags": tags }))?
+                );
             }
         }
         Cmd::Play { files, opts, device, sleep_minutes } => {
@@ -188,13 +192,21 @@ fn main() -> Result<()> {
                 bail!("no files given");
             }
             let items = items_for(&files);
-            let player = Player::new(PlayerConfig { backend: Backend::System { device }, buffer_ms: 300, settings: settings_from(&opts)? })?;
+            let player = Player::new(PlayerConfig {
+                backend: Backend::System { device },
+                buffer_ms: 300,
+                settings: settings_from(&opts)?,
+            })?;
             let s = player.status();
             if let Some(fmt) = s.output {
                 eprintln!("Output: {} @ {} Hz, {} ch", s.device.unwrap_or_default(), fmt.sample_rate, fmt.channels);
             }
             if let Some(m) = sleep_minutes {
-                player.set_sleep_timer(Some(SleepTimer::After { secs: m * 60.0, finish_track: false, fade_secs: 10.0 }));
+                player.set_sleep_timer(Some(SleepTimer::After {
+                    secs: m * 60.0,
+                    finish_track: false,
+                    fade_secs: 10.0,
+                }));
             }
             player.set_queue(items, 0, true);
             eprintln!("Controls: [Enter]=pause/play  n=next  p=previous  +/-=seek 10s  q=quit");
@@ -223,7 +235,9 @@ fn main() -> Result<()> {
                         let q = player.queue();
                         eprintln!("▶ [{}/{}] {}", i + 1, q.len(), label(&q[i]));
                     }
-                    Some(PlayerEvent::TrackFailed { queue_index, error }) => eprintln!("✗ track {}: {error}", queue_index + 1),
+                    Some(PlayerEvent::TrackFailed { queue_index, error }) => {
+                        eprintln!("✗ track {}: {error}", queue_index + 1)
+                    }
                     Some(PlayerEvent::OutputLost { reason }) => eprintln!("Output lost ({reason}); paused"),
                     Some(PlayerEvent::SleepTimerFired) => {
                         eprintln!("Sleep timer: stopped");
@@ -241,7 +255,12 @@ fn main() -> Result<()> {
             let fmt = AudioFormat { sample_rate: rate, channels: 2 };
             let mut r = Renderer::new(fmt, settings_from(&opts)?);
             r.set_queue(items_for(&files), 0);
-            let spec = hound::WavSpec { channels: 2, sample_rate: rate, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
             let mut w = hound::WavWriter::create(&out, spec)?;
             let mut buf = vec![0f32; 8192];
             let mut frames = 0u64;
@@ -281,7 +300,12 @@ fn main() -> Result<()> {
                 println!("artist  {} ({} tracks)", a.name, a.track_count);
             }
             for a in &r.albums {
-                println!("album   {} — {} ({})", a.album_artist, a.title, a.year.map(|y| y.to_string()).unwrap_or_default());
+                println!(
+                    "album   {} — {} ({})",
+                    a.album_artist,
+                    a.title,
+                    a.year.map(|y| y.to_string()).unwrap_or_default()
+                );
             }
             for t in &r.tracks {
                 println!("track   {} — {}   [{}]", t.artists.join(", "), t.title, t.path.display());
@@ -290,7 +314,13 @@ fn main() -> Result<()> {
         Cmd::Albums { db } => {
             let lib = Library::open(&db)?;
             for a in lib.albums(AlbumSort::Artist)? {
-                println!("{:<30} {:<40} {:>4} {:>3} tracks", a.album_artist, a.title, a.year.map(|y| y.to_string()).unwrap_or_default(), a.track_count);
+                println!(
+                    "{:<30} {:<40} {:>4} {:>3} tracks",
+                    a.album_artist,
+                    a.title,
+                    a.year.map(|y| y.to_string()).unwrap_or_default(),
+                    a.track_count
+                );
             }
         }
         Cmd::Dupes { db } => {

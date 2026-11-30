@@ -50,8 +50,8 @@ pub fn scan_album(paths: &[&Path]) -> Result<Vec<ReplayGainInfo>> {
         tracks.push(t);
         meters.push(m);
     }
-    let album_lufs = EbuR128::loudness_global_multiple(meters.iter())
-        .map_err(|e| Error::Other(format!("album loudness: {e:?}")))?;
+    let album_lufs =
+        EbuR128::loudness_global_multiple(meters.iter()).map_err(|e| Error::Other(format!("album loudness: {e:?}")))?;
     let album_gain = (REFERENCE_LUFS - album_lufs) as f32;
     let album_peak = tracks.iter().map(|t| t.true_peak).fold(0.0, f64::max) as f32;
     Ok(tracks

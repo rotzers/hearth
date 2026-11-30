@@ -161,7 +161,8 @@ fn year_from(s: &str) -> Option<i32> {
 
 /// Read tags and properties. Files without tags still return audio properties.
 pub fn read(path: &Path, split: &SplitConfig) -> Result<TrackTags> {
-    let file = lofty::read_from_path(path).map_err(|e| Error::Unsupported { path: path.to_path_buf(), reason: e.to_string() })?;
+    let file = lofty::read_from_path(path)
+        .map_err(|e| Error::Unsupported { path: path.to_path_buf(), reason: e.to_string() })?;
     let props = file.properties();
     let mut t = TrackTags {
         duration_secs: props.duration().as_secs_f64(),
@@ -208,7 +209,10 @@ pub fn read(path: &Path, split: &SplitConfig) -> Result<TrackTags> {
     if t.album_artists.is_empty() {
         t.album_artists = names(ItemKey::AlbumArtist, None);
     }
-    let genre_split = SplitConfig { separators: vec![";".into(), "/".into(), ",".into(), "\0".into()], exceptions: vec!["R&B".into(), "Drum & Bass".into()] };
+    let genre_split = SplitConfig {
+        separators: vec![";".into(), "/".into(), ",".into(), "\0".into()],
+        exceptions: vec!["R&B".into(), "Drum & Bass".into()],
+    };
     t.genres = split_names(all(ItemKey::Genre).iter().map(|s| s.as_str()), &genre_split);
     t.composers = names(ItemKey::Composer, None);
     t.conductor = first(ItemKey::Conductor);

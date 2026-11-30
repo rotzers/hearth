@@ -1,0 +1,153 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
+import 'rust/api/waveline.dart' as core;
+
+/// App-wide playback state. Polls the engine a few times a second (cheap, synchronous) and
+/// listens to its event stream for track changes and library updates.
+class PlayerController extends ChangeNotifier {
+  core.StatusDto status = core.status();
+  List<core.QueueEntryDto> queue = const [];
+  core.SettingsDto? settings;
+  Uint8List? artwork;
+  int? _artworkTrackId;
+
+  /// Bumped when the library changes so open views can reload.
+  final ValueNotifier<int> libraryVersion = ValueNotifier(0);
+  final ValueNotifier<String?> scanMessage = ValueNotifier(null);
+  final StreamController<String> messages = StreamController.broadcast();
+
+  Timer? _timer;
+  StreamSubscription<core.EventDto>? _events;
+
+  Future<void> start() async {
+    settings = await core.getSettings();
+    queue = await core.queue();
+    _events = core.eventStream().listen(_onEvent);
+    _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _poll());
+    await _refreshArtwork();
+  }
+
+  bool get isPlaying => status.state == 'playing';
+
+  core.QueueEntryDto? get current {
+    final i = status.queueIndex;
+    if (i == null || i >= queue.length) return null;
+    return queue[i];
+  }
+
+  void _poll() {
+    status = core.status();
+    notifyListeners();
+  }
+
+  Future<void> _onEvent(core.EventDto e) async {
+    switch (e.kind) {
+      case 'track_changed':
+        queue = await core.queue();
+        status = core.status();
+        await _refreshArtwork();
+      case 'state_changed':
+      case 'queue_ended':
+        status = core.status();
+      case 'track_failed':
+        messages.add('Could not play a track: ${e.message ?? ''}');
+      case 'output_lost':
+        messages.add('Audio output disconnected — paused');
+      case 'sleep_timer_fired':
+        messages.add('Sleep timer: playback stopped');
+      case 'scan_progress':
+        scanMessage.value = 'Scanning… ${e.done}/${e.total}';
+      case 'scan_finished':
+        scanMessage.value = null;
+        libraryVersion.value++;
+        messages.add('Library updated: ${e.message ?? ''}');
+      case 'play_recorded':
+        break;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _refreshArtwork() async {
+    final id = status.trackId;
+    if (id == _artworkTrackId) return;
+    _artworkTrackId = id;
+    artwork = id == null ? null : await core.artwork(trackId: id);
+    notifyListeners();
+  }
+
+  Future<void> refreshQueue() async {
+    queue = await core.queue();
+    notifyListeners();
+  }
+
+  // ----- actions ------------------------------------------------------------------------------
+
+  Future<void> playTracks(List<int> ids, int start) async {
+    await core.playTracks(trackIds: Int64List.fromList(ids), start: start);
+    await refreshQueue();
+  }
+
+  Future<void> playAlbum(int albumId, int start) async {
+    await core.playAlbum(albumId: albumId, start: start);
+    await refreshQueue();
+  }
+
+  Future<void> enqueue(List<int> ids, {required bool next}) async {
+    await core.enqueue(trackIds: Int64List.fromList(ids), next: next);
+    await refreshQueue();
+    messages.add(next ? 'Playing next' : 'Added to queue');
+  }
+
+  void togglePause() => core.togglePause();
+  void next() => core.skipNext();
+  void previous() => core.skipPrevious();
+  void seek(double secs) => core.seek(positionSecs: secs);
+
+  Future<void> updateSettings(core.SettingsDto Function(core.SettingsDto) edit) async {
+    final s = settings ?? await core.getSettings();
+    final updated = edit(s);
+    await core.setSettings(settings: updated);
+    settings = updated;
+    if (updated.shuffle != s.shuffle) await refreshQueue();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _events?.cancel();
+    messages.close();
+    super.dispose();
+  }
+}
+
+/// Copy helper: the generated DTOs are plain classes without copyWith.
+core.SettingsDto copySettings(
+  core.SettingsDto s, {
+  double? crossfadeSecs,
+  bool? smartCrossfade,
+  String? replayGainMode,
+  double? replayGainPreampDb,
+  bool? limiter,
+  double? volume,
+  double? balance,
+  bool? mono,
+  String? repeat,
+  bool? shuffle,
+}) {
+  return core.SettingsDto(
+    crossfadeSecs: crossfadeSecs ?? s.crossfadeSecs,
+    smartCrossfade: smartCrossfade ?? s.smartCrossfade,
+    replayGainMode: replayGainMode ?? s.replayGainMode,
+    replayGainPreampDb: replayGainPreampDb ?? s.replayGainPreampDb,
+    limiter: limiter ?? s.limiter,
+    volume: volume ?? s.volume,
+    balance: balance ?? s.balance,
+    mono: mono ?? s.mono,
+    repeat: repeat ?? s.repeat,
+    shuffle: shuffle ?? s.shuffle,
+  );
+}

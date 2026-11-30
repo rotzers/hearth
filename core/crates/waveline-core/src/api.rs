@@ -12,7 +12,9 @@ use parking_lot::Mutex;
 use crate::decode::AudioFormat;
 use crate::dsp::eq::EqSettings;
 use crate::dsp::presets;
-use crate::engine::{Backend, EngineSettings, EnqueuePosition, Player, PlayerConfig, PlayerEvent, PlayerStatus, QueueItem, SleepTimer};
+use crate::engine::{
+    Backend, EngineSettings, EnqueuePosition, Player, PlayerConfig, PlayerEvent, PlayerStatus, QueueItem, SleepTimer,
+};
 use crate::error::{Error, Result};
 use crate::library::{self, backup, m3u, Library, ScanOptions, ScanReport, TagEdit, Track};
 use crate::lyrics::{self, Lyrics};
@@ -126,7 +128,8 @@ impl Core {
                                 let secs = prev.played_secs;
                                 let full = prev.duration_secs.map(|d| secs >= d - 0.5).unwrap_or(false);
                                 let skipped = !full && secs < 30.0;
-                                let completed = !skipped && (prev.duration_secs.map(|d| secs >= d * 0.5).unwrap_or(false) || secs >= 240.0);
+                                let completed = !skipped
+                                    && (prev.duration_secs.map(|d| secs >= d * 0.5).unwrap_or(false) || secs >= 240.0);
                                 if library.lock().record_play(id, secs, skipped, None).is_ok() {
                                     let _ = tx.send(CoreEvent::PlayRecorded { track_id: id, completed });
                                 }
@@ -196,7 +199,12 @@ impl Core {
         let tx = lib.transaction()?;
         for p in paths {
             let meta = std::fs::metadata(p)?;
-            let mtime = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
             let tags = library::tags::read(p, &split)?;
             Library::upsert_track(&tx, &articles, p, meta.len(), mtime, &tags)?;
             report.updated += 1;
@@ -217,7 +225,13 @@ impl Core {
                 for ext in ["jpg", "jpeg", "png", "webp"] {
                     let p = dir.join(format!("{name}.{ext}"));
                     if let Ok(bytes) = std::fs::read(&p) {
-                        let mime = if ext == "png" { "image/png" } else if ext == "webp" { "image/webp" } else { "image/jpeg" };
+                        let mime = if ext == "png" {
+                            "image/png"
+                        } else if ext == "webp" {
+                            "image/webp"
+                        } else {
+                            "image/jpeg"
+                        };
                         return Ok(Some((mime.into(), bytes)));
                     }
                 }
@@ -241,7 +255,9 @@ impl Core {
 
     pub fn import_m3u(&self, path: &Path, name: Option<&str>) -> Result<i64> {
         let entries = m3u::read(path)?;
-        let name = name.map(String::from).unwrap_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Playlist".into()));
+        let name = name.map(String::from).unwrap_or_else(|| {
+            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Playlist".into())
+        });
         let mut lib = self.library.lock();
         let id = lib.create_playlist(&name, None)?;
         lib.set_playlist_entries(id, &entries.into_iter().map(|e| e.path).collect::<Vec<_>>())?;
@@ -312,7 +328,13 @@ impl Core {
         let lib = self.library.lock();
         let items = paths
             .iter()
-            .map(|p| lib.track_by_path(p).ok().flatten().map(|t| t.to_queue_item()).unwrap_or_else(|| QueueItem::from_path(p)))
+            .map(|p| {
+                lib.track_by_path(p)
+                    .ok()
+                    .flatten()
+                    .map(|t| t.to_queue_item())
+                    .unwrap_or_else(|| QueueItem::from_path(p))
+            })
             .collect();
         self.player.set_queue(items, start, true);
     }
@@ -337,7 +359,11 @@ impl Core {
     /// Persist the queue and position so the next launch resumes where you left off.
     pub fn save_queue(&self) {
         let s = self.player.status();
-        let saved = SavedQueue { items: self.player.queue(), index: s.queue_index.unwrap_or(0), position_secs: s.position_secs };
+        let saved = SavedQueue {
+            items: self.player.queue(),
+            index: s.queue_index.unwrap_or(0),
+            position_secs: s.position_secs,
+        };
         let _ = self.library.lock().set_json(KEY_QUEUE, &saved);
     }
 

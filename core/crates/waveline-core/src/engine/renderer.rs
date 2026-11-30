@@ -628,7 +628,10 @@ impl Renderer {
         if next_idx == cur.queue_index || self.sleep_stops_after(Some(cur.queue_index), Some(next_cursor)) {
             return 0;
         }
-        if self.settings.smart_crossfade && !self.settings.shuffle && self.queue[cur.queue_index].is_followed_on_album_by(&self.queue[next_idx]) {
+        if self.settings.smart_crossfade
+            && !self.settings.shuffle
+            && self.queue[cur.queue_index].is_followed_on_album_by(&self.queue[next_idx])
+        {
             return 0;
         }
         (self.settings.crossfade_secs.min(12.0) * self.fmt.sample_rate as f32) as usize
@@ -696,10 +699,8 @@ impl Renderer {
 
         while filled < want && !self.halted {
             self.in_render = filled as u64;
-            if self.current.is_none() && self.outgoing.is_none() {
-                if self.ended || !self.start_current()? {
-                    break;
-                }
+            if self.current.is_none() && self.outgoing.is_none() && (self.ended || !self.start_current()?) {
+                break;
             }
 
             // ---- crossfade in progress: mix outgoing tail with incoming head ----
@@ -712,7 +713,8 @@ impl Renderer {
                 self.mix_a[got_a * ch..].fill(0.0);
                 if let Some(cur) = self.current.as_mut() {
                     if let Err(e) = cur.fill_to(n) {
-                        self.events.push(RenderEvent::TrackFailed { queue_index: cur.queue_index, error: e.to_string() });
+                        self.events
+                            .push(RenderEvent::TrackFailed { queue_index: cur.queue_index, error: e.to_string() });
                         cur.done = true;
                     }
                     cur.pop(&mut self.mix_b, n);

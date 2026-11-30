@@ -202,7 +202,7 @@ fn read_freeform(f: &mut File, start: u64, end: u64) -> std::io::Result<Option<S
                 f.read_exact(&mut buf)?;
                 name = Some(String::from_utf8_lossy(&buf).into_owned());
             }
-            b"data" if size >= 16 && size < 4096 => {
+            b"data" if (16..4096).contains(&size) => {
                 f.seek(SeekFrom::Current(8))?;
                 let mut buf = vec![0u8; (size - 16) as usize];
                 f.read_exact(&mut buf)?;

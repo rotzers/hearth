@@ -65,14 +65,27 @@ pub struct PlayerStatus {
 pub enum PlayerEvent {
     /// The audible track changed. `previous` says how far the last track got, so play history
     /// can be recorded exactly (not by sampling the position).
-    TrackChanged { queue_index: Option<usize>, previous: Option<PreviousTrack> },
-    StateChanged { state: PlaybackState },
-    TrackFailed { queue_index: usize, error: String },
+    TrackChanged {
+        queue_index: Option<usize>,
+        previous: Option<PreviousTrack>,
+    },
+    StateChanged {
+        state: PlaybackState,
+    },
+    TrackFailed {
+        queue_index: usize,
+        error: String,
+    },
     QueueEnded,
     SleepTimerFired,
     /// The device went away (unplugged headphones, Bluetooth off). Playback was paused.
-    OutputLost { reason: String },
-    OutputChanged { format: AudioFormat, device: Option<String> },
+    OutputLost {
+        reason: String,
+    },
+    OutputChanged {
+        format: AudioFormat,
+        device: Option<String>,
+    },
 }
 
 /// How much of the track that just stopped being audible was heard.
@@ -182,7 +195,10 @@ impl Player {
         }
         let mut renderer = Renderer::new(started.format, config.settings.clone());
         renderer.seed(
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1),
         );
         let worker = Worker {
             rx,
@@ -319,14 +335,17 @@ impl Drop for Player {
     }
 }
 
-fn start_output(backend: &Backend, buffer_ms: u32, shared: Arc<OutputShared>, tx: Sender<Command>) -> Result<StartedOutput> {
+fn start_output(
+    backend: &Backend,
+    buffer_ms: u32,
+    shared: Arc<OutputShared>,
+    tx: Sender<Command>,
+) -> Result<StartedOutput> {
     match backend {
         #[cfg(feature = "output-cpal")]
-        Backend::System { device } => {
-            output::start_system(device.clone(), buffer_ms, shared, move |reason| {
-                let _ = tx.send(Command::OutputFailed(reason));
-            })
-        }
+        Backend::System { device } => output::start_system(device.clone(), buffer_ms, shared, move |reason| {
+            let _ = tx.send(Command::OutputFailed(reason));
+        }),
         Backend::Null { format, realtime } => {
             let _ = tx;
             Ok(output::start_null(*format, *realtime, buffer_ms, shared))
@@ -424,7 +443,12 @@ impl Worker {
             match ev {
                 RenderEvent::TrackStarted { queue_index, at_frame, offset_secs, duration_secs } => {
                     let mut inner = self.shared.inner.lock();
-                    inner.markers.push_back(Marker { frame: at_frame, queue_index: Some(queue_index), offset_secs, duration_secs });
+                    inner.markers.push_back(Marker {
+                        frame: at_frame,
+                        queue_index: Some(queue_index),
+                        offset_secs,
+                        duration_secs,
+                    });
                 }
                 RenderEvent::TrackFailed { queue_index, error } => {
                     let _ = self.events.send(PlayerEvent::TrackFailed { queue_index, error });
@@ -463,7 +487,9 @@ impl Worker {
         let changed = self.announced != Some(m.queue_index);
         if changed && (m.queue_index.is_some() || matches!(self.announced, Some(Some(_)))) {
             let previous = match self.interrupted.take() {
-                Some((i, p, d)) if Some(i) != m.queue_index => Some(PreviousTrack { queue_index: i, played_secs: p, duration_secs: d }),
+                Some((i, p, d)) if Some(i) != m.queue_index => {
+                    Some(PreviousTrack { queue_index: i, played_secs: p, duration_secs: d })
+                }
                 Some(_) => None,
                 None => self.last_marker.and_then(|old| {
                     let i = old.queue_index?;

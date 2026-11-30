@@ -7,9 +7,9 @@ pub mod api;
 pub mod decode;
 pub mod dsp;
 pub mod engine;
+pub mod error;
 pub mod library;
 pub mod lyrics;
-pub mod error;
 
 pub use api::Core;
 pub use error::{Error, Result};

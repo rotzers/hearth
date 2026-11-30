@@ -19,7 +19,26 @@ pub fn fixtures_dir() -> PathBuf {
     dir
 }
 
+/// Run ffmpeg writing to a temporary name, then rename into place, so parallel tests that need
+/// the same fixture never see a half-written file.
 fn ffmpeg(args: &[&str]) {
+    let (out_path, rest) = args.split_last().expect("output path");
+    let out = Path::new(out_path);
+    if out.exists() {
+        return;
+    }
+    let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+    let tmp = out.with_extension(
+        format!("tmp{}-{:?}.{ext}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""),
+    );
+    let mut full: Vec<&str> = rest.to_vec();
+    let tmp_s = tmp.to_string_lossy().into_owned();
+    full.push(&tmp_s);
+    run_ffmpeg(&full);
+    std::fs::rename(&tmp, out).unwrap();
+}
+
+fn run_ffmpeg(args: &[&str]) {
     let out = Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).output().unwrap();
     assert!(out.status.success(), "ffmpeg failed: {}", String::from_utf8_lossy(&out.stderr));
 }
@@ -30,10 +49,21 @@ pub fn reference_wav() -> PathBuf {
     let path = fixtures_dir().join("reference.wav");
     if !path.exists() {
         ffmpeg(&[
-            "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=44100:duration=4",
-            "-f", "lavfi", "-i", "sine=frequency=1499:sample_rate=44100:duration=4",
-            "-filter_complex", "[0:a][1:a]join=inputs=2:channel_layout=stereo,volume=4[a]",
-            "-map", "[a]", "-c:a", "pcm_s16le", path.to_str().unwrap(),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=997:sample_rate=44100:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1499:sample_rate=44100:duration=4",
+            "-filter_complex",
+            "[0:a][1:a]join=inputs=2:channel_layout=stereo,volume=4[a]",
+            "-map",
+            "[a]",
+            "-c:a",
+            "pcm_s16le",
+            path.to_str().unwrap(),
         ]);
     }
     path

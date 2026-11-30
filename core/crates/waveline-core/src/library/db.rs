@@ -110,7 +110,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS track_fts USING fts5(
 "#;
 
 /// Leading articles ignored when sorting.
-pub const DEFAULT_ARTICLES: &[&str] = &["the", "a", "an", "die", "der", "das", "les", "le", "la", "l'", "el", "los", "il", "de"];
+pub const DEFAULT_ARTICLES: &[&str] =
+    &["the", "a", "an", "die", "der", "das", "les", "le", "la", "l'", "el", "los", "il", "de"];
 
 pub fn sort_key(name: &str, articles: &[String]) -> String {
     let lower = name.trim().to_lowercase();
@@ -369,14 +370,20 @@ impl Library {
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             for (id, name) in rows {
-                tx.execute("UPDATE artists SET sort_name = ?1 WHERE id = ?2", params![sort_key(&name, &self.articles), id])?;
+                tx.execute(
+                    "UPDATE artists SET sort_name = ?1 WHERE id = ?2",
+                    params![sort_key(&name, &self.articles), id],
+                )?;
             }
             let rows: Vec<(i64, String)> = tx
                 .prepare("SELECT id, title FROM albums")?
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             for (id, title) in rows {
-                tx.execute("UPDATE albums SET sort_title = ?1 WHERE id = ?2", params![sort_key(&title, &self.articles), id])?;
+                tx.execute(
+                    "UPDATE albums SET sort_title = ?1 WHERE id = ?2",
+                    params![sort_key(&title, &self.articles), id],
+                )?;
             }
         }
         tx.commit()?;
@@ -390,7 +397,10 @@ impl Library {
         let prefix = format!("{}%", like_escape(&root.to_string_lossy()));
         let mut stmt = self.conn.prepare("SELECT id, path, size, mtime FROM tracks WHERE path LIKE ?1 ESCAPE '\\'")?;
         let rows = stmt.query_map([prefix], |r| {
-            Ok((PathBuf::from(r.get::<_, String>(1)?), KnownFile { id: r.get(0)?, size: r.get::<_, i64>(2)? as u64, mtime: r.get(3)? }))
+            Ok((
+                PathBuf::from(r.get::<_, String>(1)?),
+                KnownFile { id: r.get(0)?, size: r.get::<_, i64>(2)? as u64, mtime: r.get(3)? },
+            ))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -400,7 +410,14 @@ impl Library {
     }
 
     /// Insert or update one track inside a transaction. Returns the track id.
-    pub fn upsert_track(tx: &Transaction<'_>, articles: &[String], path: &Path, size: u64, mtime: i64, tags: &TrackTags) -> Result<i64> {
+    pub fn upsert_track(
+        tx: &Transaction<'_>,
+        articles: &[String],
+        path: &Path,
+        size: u64,
+        mtime: i64,
+        tags: &TrackTags,
+    ) -> Result<i64> {
         let path_s = path.to_string_lossy();
         let folder = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         tx.execute("INSERT OR IGNORE INTO folders(path) VALUES (?1)", [&folder])?;
@@ -428,7 +445,8 @@ impl Library {
 
         let ts = now();
         let rg = &tags.replay_gain;
-        let existing: Option<i64> = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&path_s], |r| r.get(0)).optional()?;
+        let existing: Option<i64> =
+            tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&path_s], |r| r.get(0)).optional()?;
         let id = match existing {
             Some(id) => {
                 tx.execute(
@@ -496,7 +514,13 @@ impl Library {
             params![
                 id,
                 title,
-                tags.artists.iter().chain(&tags.album_artists).chain(&tags.composers).cloned().collect::<Vec<_>>().join(" "),
+                tags.artists
+                    .iter()
+                    .chain(&tags.album_artists)
+                    .chain(&tags.composers)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 tags.album.clone().unwrap_or_default(),
                 tags.genres.join(" "),
                 filename
@@ -598,7 +622,10 @@ impl Library {
     }
 
     pub fn album_tracks(&self, album_id: i64) -> Result<Vec<Track>> {
-        self.track_query(&format!("{TRACK_SELECT} WHERE t.album_id = ?1 ORDER BY coalesce(t.disc_no, 1), t.track_no, t.path"), [album_id])
+        self.track_query(
+            &format!("{TRACK_SELECT} WHERE t.album_id = ?1 ORDER BY coalesce(t.disc_no, 1), t.track_no, t.path"),
+            [album_id],
+        )
     }
 
     pub fn artists(&self, role: ArtistRole) -> Result<Vec<Artist>> {
@@ -624,8 +651,10 @@ impl Library {
 
     pub fn artist_tracks(&self, artist_id: i64) -> Result<Vec<Track>> {
         self.track_query(
-            &format!("{TRACK_SELECT} WHERE t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)
-                       ORDER BY al.sort_title, coalesce(t.disc_no, 1), t.track_no"),
+            &format!(
+                "{TRACK_SELECT} WHERE t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?1)
+                       ORDER BY al.sort_title, coalesce(t.disc_no, 1), t.track_no"
+            ),
             [artist_id],
         )
     }
@@ -641,8 +670,10 @@ impl Library {
 
     pub fn genre_tracks(&self, genre_id: i64) -> Result<Vec<Track>> {
         self.track_query(
-            &format!("{TRACK_SELECT} WHERE t.id IN (SELECT track_id FROM track_genres WHERE genre_id = ?1)
-                       ORDER BY al.sort_title, coalesce(t.disc_no, 1), t.track_no"),
+            &format!(
+                "{TRACK_SELECT} WHERE t.id IN (SELECT track_id FROM track_genres WHERE genre_id = ?1)
+                       ORDER BY al.sort_title, coalesce(t.disc_no, 1), t.track_no"
+            ),
             [genre_id],
         )
     }
@@ -657,7 +688,8 @@ impl Library {
              WHERE f.path LIKE ?1 ESCAPE '\\' GROUP BY f.id",
         )?;
         let mut children: HashMap<String, u32> = HashMap::new();
-        let rows = stmt.query_map([format!("{}%", like_escape(&prefix))], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?;
+        let rows = stmt
+            .query_map([format!("{}%", like_escape(&prefix))], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)))?;
         for row in rows {
             let (path, count) = row?;
             let rest = &path[prefix.len()..];
@@ -668,7 +700,11 @@ impl Library {
         }
         let mut folders: Vec<FolderEntry> = children
             .into_iter()
-            .map(|(name, track_count)| FolderEntry { path: PathBuf::from(format!("{prefix}{name}")), name, track_count })
+            .map(|(name, track_count)| FolderEntry {
+                path: PathBuf::from(format!("{prefix}{name}")),
+                name,
+                track_count,
+            })
             .collect();
         folders.sort_by_key(|a| a.name.to_lowercase());
         let tracks = self.track_query(
@@ -721,7 +757,8 @@ impl Library {
 
     /// Record a listen. A play counts as completed past 50% or 4 minutes (Last.fm's rule).
     pub fn record_play(&self, track_id: i64, seconds: f64, skipped: bool, context: Option<&str>) -> Result<()> {
-        let duration: f64 = self.conn.query_row("SELECT duration FROM tracks WHERE id = ?1", [track_id], |r| r.get(0))?;
+        let duration: f64 =
+            self.conn.query_row("SELECT duration FROM tracks WHERE id = ?1", [track_id], |r| r.get(0))?;
         let completed = !skipped && (seconds >= duration * 0.5 || seconds >= 240.0);
         self.conn.execute(
             "INSERT INTO plays(track_id, played_at, seconds, completed, skipped, context) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -731,7 +768,8 @@ impl Library {
     }
 
     pub fn set_rating(&self, track_id: i64, rating: Option<u8>) -> Result<()> {
-        self.conn.execute("UPDATE tracks SET rating = ?2 WHERE id = ?1", params![track_id, rating.map(|r| r.min(10))])?;
+        self.conn
+            .execute("UPDATE tracks SET rating = ?2 WHERE id = ?1", params![track_id, rating.map(|r| r.min(10))])?;
         Ok(())
     }
 
@@ -756,7 +794,9 @@ impl Library {
             "SELECT p.id, p.name, p.rules IS NOT NULL, (SELECT count(*) FROM playlist_entries e WHERE e.playlist_id = p.id)
              FROM playlists p ORDER BY lower(p.name)",
         )?;
-        let rows = stmt.query_map([], |r| Ok(Playlist { id: r.get(0)?, name: r.get(1)?, is_smart: r.get(2)?, track_count: r.get(3)? }))?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Playlist { id: r.get(0)?, name: r.get(1)?, is_smart: r.get(2)?, track_count: r.get(3)? })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -776,7 +816,8 @@ impl Library {
         tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [id])?;
         for (pos, path) in entries.iter().enumerate() {
             let p = path.to_string_lossy();
-            let track_id: Option<i64> = tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&p], |r| r.get(0)).optional()?;
+            let track_id: Option<i64> =
+                tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&p], |r| r.get(0)).optional()?;
             tx.execute(
                 "INSERT INTO playlist_entries(playlist_id, position, track_id, path) VALUES (?1, ?2, ?3, ?4)",
                 params![id, pos as i64, track_id, p],
@@ -794,14 +835,16 @@ impl Library {
     }
 
     pub fn playlist_paths(&self, id: i64) -> Result<Vec<PathBuf>> {
-        let mut stmt = self.conn.prepare("SELECT path FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position")?;
+        let mut stmt =
+            self.conn.prepare("SELECT path FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position")?;
         let rows = stmt.query_map([id], |r| Ok(PathBuf::from(r.get::<_, String>(0)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Tracks of a playlist: static entries, or the smart rules evaluated now.
     pub fn playlist_tracks(&self, id: i64) -> Result<Vec<Track>> {
-        let rules: Option<String> = self.conn.query_row("SELECT rules FROM playlists WHERE id = ?1", [id], |r| r.get(0))?;
+        let rules: Option<String> =
+            self.conn.query_row("SELECT rules FROM playlists WHERE id = ?1", [id], |r| r.get(0))?;
         if let Some(json) = rules {
             let rules: super::rules::SmartRules =
                 serde_json::from_str(&json).map_err(|e| crate::Error::Other(format!("bad rules: {e}")))?;
@@ -843,7 +886,7 @@ impl Library {
             if tracks.len() < 2 {
                 continue;
             }
-            tracks.sort_by(|a, b| quality(b).cmp(&quality(a)));
+            tracks.sort_by_key(|t| std::cmp::Reverse(quality(t)));
             // Split into clusters of similar duration.
             let mut clusters: Vec<Vec<Track>> = Vec::new();
             for t in tracks {

@@ -1,0 +1,805 @@
+//! Everything the Flutter app can call. flutter_rust_bridge generates the Dart side from this
+//! file (lib/src/rust/api/waveline.dart). Types here are plain DTOs so the generated Dart is
+//! simple classes; modes are strings to avoid code generation for enums with data.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use flutter_rust_bridge::frb;
+use waveline_core::api::CoreEvent;
+use waveline_core::dsp::biquad::FilterKind;
+use waveline_core::dsp::eq::{EqBand, EqMode, EqSettings};
+use waveline_core::dsp::gain::ReplayGainMode;
+use waveline_core::engine::{PlaybackState, PlayerEvent, RepeatMode, SleepTimer};
+use waveline_core::library::{self, AlbumSort, ArtistRole, ScanOptions, TagEdit, TagField};
+use waveline_core::Core;
+
+use crate::frb_generated::StreamSink;
+
+static CORE: OnceLock<Core> = OnceLock::new();
+
+fn core() -> anyhow::Result<&'static Core> {
+    CORE.get().ok_or_else(|| anyhow::anyhow!("call open() first"))
+}
+
+#[frb(init)]
+pub fn init_app() {
+    flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Open the library and audio engine. `data_dir` = app support directory.
+pub fn open(data_dir: String) -> anyhow::Result<()> {
+    if CORE.get().is_none() {
+        let c = Core::open(PathBuf::from(data_dir))?;
+        let _ = CORE.set(c);
+    }
+    Ok(())
+}
+
+#[frb(sync)]
+pub fn core_version() -> String {
+    waveline_core::version().to_string()
+}
+
+// ----- DTOs -----------------------------------------------------------------------------------
+
+pub struct TrackDto {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub album_id: Option<i64>,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub year: Option<i32>,
+    pub duration_secs: f64,
+    pub codec: String,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
+    pub bitrate_kbps: Option<u32>,
+    pub has_lyrics: bool,
+    pub has_artwork: bool,
+    pub favourite: bool,
+    pub rating: Option<u8>,
+    pub play_count: u32,
+}
+
+impl From<library::Track> for TrackDto {
+    fn from(t: library::Track) -> Self {
+        Self {
+            id: t.id,
+            path: t.path.to_string_lossy().into_owned(),
+            title: t.title,
+            artists: t.artists,
+            album: t.album,
+            album_id: t.album_id,
+            track_number: t.track_number,
+            disc_number: t.disc_number,
+            year: t.year,
+            duration_secs: t.duration_secs,
+            codec: t.codec,
+            sample_rate: t.sample_rate,
+            bit_depth: t.bit_depth,
+            bitrate_kbps: t.bitrate_kbps,
+            has_lyrics: t.has_lyrics,
+            has_artwork: t.has_artwork,
+            favourite: t.favourite,
+            rating: t.rating,
+            play_count: t.play_count,
+        }
+    }
+}
+
+pub struct AlbumDto {
+    pub id: i64,
+    pub title: String,
+    pub album_artist: String,
+    pub year: Option<i32>,
+    pub track_count: u32,
+    pub duration_secs: f64,
+    pub artwork_track_id: Option<i64>,
+}
+
+impl From<library::Album> for AlbumDto {
+    fn from(a: library::Album) -> Self {
+        Self {
+            id: a.id,
+            title: a.title,
+            album_artist: a.album_artist,
+            year: a.year,
+            track_count: a.track_count,
+            duration_secs: a.duration_secs,
+            artwork_track_id: a.artwork_track_id,
+        }
+    }
+}
+
+pub struct ArtistDto {
+    pub id: i64,
+    pub name: String,
+    pub track_count: u32,
+    pub album_count: u32,
+}
+
+pub struct GenreDto {
+    pub id: i64,
+    pub name: String,
+    pub track_count: u32,
+}
+
+pub struct FolderDto {
+    pub path: String,
+    pub name: String,
+    pub track_count: u32,
+}
+
+pub struct FolderListing {
+    pub folders: Vec<FolderDto>,
+    pub tracks: Vec<TrackDto>,
+}
+
+pub struct SearchDto {
+    pub tracks: Vec<TrackDto>,
+    pub albums: Vec<AlbumDto>,
+    pub artists: Vec<ArtistDto>,
+}
+
+pub struct PlaylistDto {
+    pub id: i64,
+    pub name: String,
+    pub is_smart: bool,
+    pub track_count: u32,
+}
+
+pub struct QueueEntryDto {
+    pub track_id: Option<i64>,
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+}
+
+pub struct StatusDto {
+    /// "playing", "paused" or "stopped".
+    pub state: String,
+    pub queue_index: Option<u32>,
+    pub queue_len: u32,
+    pub position_secs: f64,
+    pub duration_secs: Option<f64>,
+    pub track_id: Option<i64>,
+    pub sample_rate: Option<u32>,
+    pub device: Option<String>,
+    pub sleep_remaining_secs: Option<f64>,
+    pub sleep_active: bool,
+}
+
+pub struct SettingsDto {
+    pub crossfade_secs: f32,
+    pub smart_crossfade: bool,
+    /// "off", "track", "album", "smart"
+    pub replay_gain_mode: String,
+    pub replay_gain_preamp_db: f32,
+    pub limiter: bool,
+    pub volume: f32,
+    pub balance: f32,
+    pub mono: bool,
+    /// "off", "all", "one"
+    pub repeat: String,
+    pub shuffle: bool,
+}
+
+pub struct EqBandDto {
+    /// "peaking", "low_shelf", "high_shelf", "low_pass", "high_pass", "notch", "band_pass"
+    pub kind: String,
+    pub freq: f64,
+    pub gain_db: f64,
+    pub q: f64,
+    pub enabled: bool,
+}
+
+pub struct EqDto {
+    pub name: String,
+    /// "graphic" or "parametric"
+    pub mode: String,
+    pub enabled: bool,
+    pub preamp_db: f64,
+    pub auto_preamp: bool,
+    pub bands: Vec<EqBandDto>,
+}
+
+pub struct LyricLineDto {
+    pub time_secs: f64,
+    pub text: String,
+}
+
+pub struct LyricsDto {
+    pub synced: bool,
+    pub lines: Vec<LyricLineDto>,
+    pub plain: Option<String>,
+}
+
+pub struct ScanOptionsDto {
+    pub roots: Vec<String>,
+    pub hidden: Vec<String>,
+    pub min_duration_secs: f64,
+    pub respect_nomedia: bool,
+}
+
+pub struct TagChangeDto {
+    /// TagField name in snake_case, e.g. "title", "album_artist", "year".
+    pub field: String,
+    /// None clears the field.
+    pub value: Option<String>,
+}
+
+/// One event for the UI. `kind` is one of: track_changed, state_changed, queue_ended,
+/// track_failed, sleep_timer_fired, output_lost, output_changed, scan_progress, scan_finished,
+/// play_recorded.
+pub struct EventDto {
+    pub kind: String,
+    pub queue_index: Option<u32>,
+    pub state: Option<String>,
+    pub message: Option<String>,
+    pub done: u32,
+    pub total: u32,
+}
+
+impl EventDto {
+    fn new(kind: &str) -> Self {
+        Self { kind: kind.into(), queue_index: None, state: None, message: None, done: 0, total: 0 }
+    }
+}
+
+fn state_str(s: PlaybackState) -> String {
+    match s {
+        PlaybackState::Playing => "playing",
+        PlaybackState::Paused => "paused",
+        PlaybackState::Stopped => "stopped",
+    }
+    .into()
+}
+
+fn tracks(v: Vec<library::Track>) -> Vec<TrackDto> {
+    v.into_iter().map(TrackDto::from).collect()
+}
+
+// ----- events ---------------------------------------------------------------------------------
+
+/// Stream of engine and library events. Call once at startup.
+pub fn event_stream(sink: StreamSink<EventDto>) -> anyhow::Result<()> {
+    let c = core()?;
+    std::thread::Builder::new().name("waveline-dart-events".into()).spawn(move || loop {
+        let Some(ev) = c.next_event(Duration::from_millis(500)) else { continue };
+        let dto = match ev {
+            CoreEvent::Player { event } => match event {
+                PlayerEvent::TrackChanged { queue_index, .. } => {
+                    EventDto { queue_index: queue_index.map(|i| i as u32), ..EventDto::new("track_changed") }
+                }
+                PlayerEvent::StateChanged { state } => {
+                    EventDto { state: Some(state_str(state)), ..EventDto::new("state_changed") }
+                }
+                PlayerEvent::TrackFailed { queue_index, error } => EventDto {
+                    queue_index: Some(queue_index as u32),
+                    message: Some(error),
+                    ..EventDto::new("track_failed")
+                },
+                PlayerEvent::QueueEnded => EventDto::new("queue_ended"),
+                PlayerEvent::SleepTimerFired => EventDto::new("sleep_timer_fired"),
+                PlayerEvent::OutputLost { reason } => {
+                    EventDto { message: Some(reason), ..EventDto::new("output_lost") }
+                }
+                PlayerEvent::OutputChanged { device, .. } => {
+                    EventDto { message: device, ..EventDto::new("output_changed") }
+                }
+            },
+            CoreEvent::ScanProgress { phase, done, total } => {
+                EventDto { message: Some(phase), done, total, ..EventDto::new("scan_progress") }
+            }
+            CoreEvent::ScanFinished { report } => EventDto {
+                message: Some(format!(
+                    "{} added, {} updated, {} removed",
+                    report.added, report.updated, report.removed
+                )),
+                done: report.added + report.updated,
+                total: report.removed,
+                ..EventDto::new("scan_finished")
+            },
+            CoreEvent::PlayRecorded { .. } => EventDto::new("play_recorded"),
+        };
+        if sink.add(dto).is_err() {
+            break;
+        }
+    })?;
+    Ok(())
+}
+
+// ----- library --------------------------------------------------------------------------------
+
+pub fn get_scan_options() -> anyhow::Result<ScanOptionsDto> {
+    let o = core()?.scan_options()?;
+    Ok(ScanOptionsDto {
+        roots: o.roots.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+        hidden: o.hidden.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
+        min_duration_secs: o.min_duration_secs,
+        respect_nomedia: o.respect_nomedia,
+    })
+}
+
+pub fn set_scan_options(options: ScanOptionsDto) -> anyhow::Result<()> {
+    let c = core()?;
+    let mut o = c.scan_options().unwrap_or_else(|_| ScanOptions::new(vec![]));
+    o.roots = options.roots.into_iter().map(PathBuf::from).collect();
+    o.hidden = options.hidden.into_iter().map(PathBuf::from).collect();
+    o.min_duration_secs = options.min_duration_secs;
+    o.respect_nomedia = options.respect_nomedia;
+    c.set_scan_options(&o)?;
+    Ok(())
+}
+
+/// Start a library scan in the background. Progress arrives on the event stream.
+pub fn scan_library() -> anyhow::Result<()> {
+    let c = core()?;
+    std::thread::spawn(move || {
+        if let Err(e) = c.scan() {
+            log::error!("scan failed: {e}");
+        }
+    });
+    Ok(())
+}
+
+/// sort: "title", "artist", "year", "added", "play_count"
+pub fn albums(sort: String) -> anyhow::Result<Vec<AlbumDto>> {
+    let sort = match sort.as_str() {
+        "artist" => AlbumSort::Artist,
+        "year" => AlbumSort::Year,
+        "added" => AlbumSort::Added,
+        "play_count" => AlbumSort::PlayCount,
+        _ => AlbumSort::Title,
+    };
+    Ok(core()?.with_library(|l| l.albums(sort))?.into_iter().map(AlbumDto::from).collect())
+}
+
+pub fn album_tracks(album_id: i64) -> anyhow::Result<Vec<TrackDto>> {
+    Ok(tracks(core()?.with_library(|l| l.album_tracks(album_id))?))
+}
+
+/// role: "artist", "album_artist", "composer"
+pub fn artists(role: String) -> anyhow::Result<Vec<ArtistDto>> {
+    let role = match role.as_str() {
+        "album_artist" => ArtistRole::AlbumArtist,
+        "composer" => ArtistRole::Composer,
+        _ => ArtistRole::Artist,
+    };
+    Ok(core()?
+        .with_library(|l| l.artists(role))?
+        .into_iter()
+        .map(|a| ArtistDto { id: a.id, name: a.name, track_count: a.track_count, album_count: a.album_count })
+        .collect())
+}
+
+pub fn artist_albums(artist_id: i64) -> anyhow::Result<Vec<AlbumDto>> {
+    Ok(core()?.with_library(|l| l.artist_albums(artist_id))?.into_iter().map(AlbumDto::from).collect())
+}
+
+pub fn artist_tracks(artist_id: i64) -> anyhow::Result<Vec<TrackDto>> {
+    Ok(tracks(core()?.with_library(|l| l.artist_tracks(artist_id))?))
+}
+
+pub fn genres() -> anyhow::Result<Vec<GenreDto>> {
+    Ok(core()?
+        .with_library(|l| l.genres())?
+        .into_iter()
+        .map(|g| GenreDto { id: g.id, name: g.name, track_count: g.track_count })
+        .collect())
+}
+
+pub fn genre_tracks(genre_id: i64) -> anyhow::Result<Vec<TrackDto>> {
+    Ok(tracks(core()?.with_library(|l| l.genre_tracks(genre_id))?))
+}
+
+pub fn browse_folder(path: String) -> anyhow::Result<FolderListing> {
+    let (folders, t) = core()?.with_library(|l| l.browse_folder(std::path::Path::new(&path)))?;
+    Ok(FolderListing {
+        folders: folders
+            .into_iter()
+            .map(|f| FolderDto {
+                path: f.path.to_string_lossy().into_owned(),
+                name: f.name,
+                track_count: f.track_count,
+            })
+            .collect(),
+        tracks: tracks(t),
+    })
+}
+
+pub fn search(query: String) -> anyhow::Result<SearchDto> {
+    let r = core()?.with_library(|l| l.search(&query, 50))?;
+    Ok(SearchDto {
+        tracks: tracks(r.tracks),
+        albums: r.albums.into_iter().map(AlbumDto::from).collect(),
+        artists: r
+            .artists
+            .into_iter()
+            .map(|a| ArtistDto { id: a.id, name: a.name, track_count: a.track_count, album_count: a.album_count })
+            .collect(),
+    })
+}
+
+/// kind: "heavy_rotation", "forgotten_favourites", "never_played", "recently_added"
+pub fn mix(kind: String, limit: u32) -> anyhow::Result<Vec<TrackDto>> {
+    let c = core()?;
+    Ok(tracks(c.with_library(|l| match kind.as_str() {
+        "heavy_rotation" => l.mix_heavy_rotation(30, limit),
+        "forgotten_favourites" => l.mix_forgotten_favourites(90, limit),
+        "never_played" => l.mix_never_played(limit),
+        _ => l.mix_recently_added(limit),
+    })?))
+}
+
+pub fn playlists() -> anyhow::Result<Vec<PlaylistDto>> {
+    Ok(core()?
+        .with_library(|l| l.playlists())?
+        .into_iter()
+        .map(|p| PlaylistDto { id: p.id, name: p.name, is_smart: p.is_smart, track_count: p.track_count })
+        .collect())
+}
+
+pub fn playlist_tracks(playlist_id: i64) -> anyhow::Result<Vec<TrackDto>> {
+    Ok(tracks(core()?.with_library(|l| l.playlist_tracks(playlist_id))?))
+}
+
+/// `rules_json` = SmartRules JSON for a smart playlist, None for a static one.
+pub fn create_playlist(name: String, rules_json: Option<String>) -> anyhow::Result<i64> {
+    if let Some(r) = &rules_json {
+        serde_check(r)?;
+    }
+    Ok(core()?.with_library(|l| l.create_playlist(&name, rules_json.as_deref()))?)
+}
+
+fn serde_check(json: &str) -> anyhow::Result<()> {
+    let _: library::SmartRules = serde_json_from(json)?;
+    Ok(())
+}
+
+fn serde_json_from<T: for<'de> serde::Deserialize<'de>>(json: &str) -> anyhow::Result<T> {
+    Ok(serde_json::from_str(json)?)
+}
+
+pub fn add_to_playlist(playlist_id: i64, track_ids: Vec<i64>) -> anyhow::Result<()> {
+    let c = core()?;
+    let paths: Vec<PathBuf> = c.with_library(|l| l.tracks_by_ids(&track_ids))?.into_iter().map(|t| t.path).collect();
+    c.with_library(|l| l.append_to_playlist(playlist_id, &paths))?;
+    Ok(())
+}
+
+pub fn delete_playlist(playlist_id: i64) -> anyhow::Result<()> {
+    Ok(core()?.with_library(|l| l.delete_playlist(playlist_id))?)
+}
+
+/// Import an M3U/M3U8 file as a new playlist.
+pub fn import_playlist_file(path: String) -> anyhow::Result<i64> {
+    Ok(core()?.import_m3u(std::path::Path::new(&path), None)?)
+}
+
+/// Export a playlist as M3U8 with paths relative to the file.
+pub fn export_playlist_file(playlist_id: i64, path: String) -> anyhow::Result<()> {
+    Ok(core()?.export_m3u(playlist_id, std::path::Path::new(&path), true)?)
+}
+
+pub fn duplicates() -> anyhow::Result<Vec<Vec<TrackDto>>> {
+    Ok(core()?.with_library(|l| l.find_duplicates())?.into_iter().map(tracks).collect())
+}
+
+pub fn merge_duplicates(keep: i64, others: Vec<i64>) -> anyhow::Result<()> {
+    Ok(core()?.with_library(|l| l.merge_duplicates(keep, &others))?)
+}
+
+/// Cover image bytes (embedded or folder art).
+pub fn artwork(track_id: i64) -> anyhow::Result<Option<Vec<u8>>> {
+    Ok(core()?.artwork(track_id)?.map(|(_, bytes)| bytes))
+}
+
+pub fn lyrics(track_id: i64) -> anyhow::Result<Option<LyricsDto>> {
+    Ok(core()?.lyrics(track_id)?.map(|l| LyricsDto {
+        synced: l.is_synced(),
+        lines: l.lines.into_iter().map(|x| LyricLineDto { time_secs: x.time_secs, text: x.text }).collect(),
+        plain: l.plain,
+    }))
+}
+
+pub fn set_favourite(track_id: i64, favourite: bool) -> anyhow::Result<()> {
+    Ok(core()?.with_library(|l| l.set_favourite(track_id, favourite))?)
+}
+
+pub fn edit_tags(track_ids: Vec<i64>, changes: Vec<TagChangeDto>) -> anyhow::Result<()> {
+    let c = core()?;
+    let paths: Vec<PathBuf> = c.with_library(|l| l.tracks_by_ids(&track_ids))?.into_iter().map(|t| t.path).collect();
+    let mut edit = TagEdit::default();
+    for ch in changes {
+        let field: TagField = serde_json::from_value(serde_json::Value::String(ch.field.clone()))
+            .map_err(|_| anyhow::anyhow!("unknown tag field {}", ch.field))?;
+        edit.fields.insert(field, ch.value);
+    }
+    c.edit_tags(&paths, &edit)?;
+    Ok(())
+}
+
+pub fn backup_library(dest_path: String) -> anyhow::Result<()> {
+    Ok(core()?.backup_to(std::path::Path::new(&dest_path))?)
+}
+
+// ----- playback -------------------------------------------------------------------------------
+
+pub fn play_tracks(track_ids: Vec<i64>, start: u32) -> anyhow::Result<()> {
+    Ok(core()?.play_tracks(&track_ids, start as usize)?)
+}
+
+pub fn play_album(album_id: i64, start: u32) -> anyhow::Result<()> {
+    Ok(core()?.play_album(album_id, start as usize)?)
+}
+
+pub fn enqueue(track_ids: Vec<i64>, next: bool) -> anyhow::Result<()> {
+    Ok(core()?.enqueue_tracks(&track_ids, next)?)
+}
+
+#[frb(sync)]
+pub fn toggle_pause() {
+    if let Ok(c) = core() {
+        c.player().toggle_pause();
+    }
+}
+
+#[frb(sync)]
+pub fn play() {
+    if let Ok(c) = core() {
+        c.player().play();
+    }
+}
+
+#[frb(sync)]
+pub fn pause() {
+    if let Ok(c) = core() {
+        c.player().pause();
+    }
+}
+
+#[frb(sync)]
+pub fn skip_next() {
+    if let Ok(c) = core() {
+        c.player().next();
+    }
+}
+
+#[frb(sync)]
+pub fn skip_previous() {
+    if let Ok(c) = core() {
+        c.player().previous();
+    }
+}
+
+#[frb(sync)]
+pub fn seek(position_secs: f64) {
+    if let Ok(c) = core() {
+        c.player().seek(position_secs);
+    }
+}
+
+#[frb(sync)]
+pub fn jump_to(queue_index: u32) {
+    if let Ok(c) = core() {
+        c.player().jump_to(queue_index as usize);
+    }
+}
+
+#[frb(sync)]
+pub fn remove_from_queue(queue_index: u32) {
+    if let Ok(c) = core() {
+        c.player().remove(queue_index as usize);
+    }
+}
+
+#[frb(sync)]
+pub fn move_in_queue(from: u32, to: u32) {
+    if let Ok(c) = core() {
+        c.player().move_item(from as usize, to as usize);
+    }
+}
+
+/// Queue entries in play order.
+pub fn queue() -> anyhow::Result<Vec<QueueEntryDto>> {
+    let p = core()?.player();
+    let q = p.queue();
+    Ok(p.play_order()
+        .into_iter()
+        .filter_map(|i| q.get(i))
+        .map(|e| QueueEntryDto {
+            track_id: e.track_id,
+            path: e.path.to_string_lossy().into_owned(),
+            title: e
+                .title
+                .clone()
+                .unwrap_or_else(|| e.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()),
+            artist: e.artist.clone(),
+            album: e.album.clone(),
+        })
+        .collect())
+}
+
+/// Cheap snapshot; the UI polls it a few times a second.
+#[frb(sync)]
+pub fn status() -> StatusDto {
+    let Ok(c) = core() else {
+        return StatusDto {
+            state: "stopped".into(),
+            queue_index: None,
+            queue_len: 0,
+            position_secs: 0.0,
+            duration_secs: None,
+            track_id: None,
+            sample_rate: None,
+            device: None,
+            sleep_remaining_secs: None,
+            sleep_active: false,
+        };
+    };
+    let s = c.status();
+    let track_id = s.queue_index.and_then(|i| c.player().queue().get(i).and_then(|q| q.track_id));
+    StatusDto {
+        state: state_str(s.state),
+        queue_index: s.queue_index.map(|i| i as u32),
+        queue_len: s.queue_len as u32,
+        position_secs: s.position_secs,
+        duration_secs: s.duration_secs,
+        track_id,
+        sample_rate: s.output.map(|f| f.sample_rate),
+        device: s.device,
+        sleep_remaining_secs: s.sleep_remaining_secs,
+        sleep_active: s.sleep_timer.is_some(),
+    }
+}
+
+pub fn save_session() -> anyhow::Result<()> {
+    core()?.save_queue();
+    Ok(())
+}
+
+pub fn get_settings() -> anyhow::Result<SettingsDto> {
+    let s = core()?.engine_settings();
+    Ok(SettingsDto {
+        crossfade_secs: s.crossfade_secs,
+        smart_crossfade: s.smart_crossfade,
+        replay_gain_mode: match s.replay_gain.mode {
+            ReplayGainMode::Off => "off",
+            ReplayGainMode::Track => "track",
+            ReplayGainMode::Album => "album",
+            ReplayGainMode::Smart => "smart",
+        }
+        .into(),
+        replay_gain_preamp_db: s.replay_gain.preamp_db,
+        limiter: s.limiter,
+        volume: s.volume,
+        balance: s.balance,
+        mono: s.mono,
+        repeat: match s.repeat {
+            RepeatMode::Off => "off",
+            RepeatMode::All => "all",
+            RepeatMode::One => "one",
+        }
+        .into(),
+        shuffle: s.shuffle,
+    })
+}
+
+pub fn set_settings(settings: SettingsDto) -> anyhow::Result<()> {
+    core()?.update_engine_settings(|s| {
+        s.crossfade_secs = settings.crossfade_secs.clamp(0.0, 12.0);
+        s.smart_crossfade = settings.smart_crossfade;
+        s.replay_gain.mode = match settings.replay_gain_mode.as_str() {
+            "off" => ReplayGainMode::Off,
+            "track" => ReplayGainMode::Track,
+            "album" => ReplayGainMode::Album,
+            _ => ReplayGainMode::Smart,
+        };
+        s.replay_gain.preamp_db = settings.replay_gain_preamp_db;
+        s.limiter = settings.limiter;
+        s.volume = settings.volume.clamp(0.0, 1.0);
+        s.balance = settings.balance.clamp(-1.0, 1.0);
+        s.mono = settings.mono;
+        s.repeat = match settings.repeat.as_str() {
+            "all" => RepeatMode::All,
+            "one" => RepeatMode::One,
+            _ => RepeatMode::Off,
+        };
+        s.shuffle = settings.shuffle;
+    })?;
+    Ok(())
+}
+
+fn kind_str(k: FilterKind) -> String {
+    serde_json::to_value(k).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "peaking".into())
+}
+
+fn eq_to_dto(e: EqSettings) -> EqDto {
+    EqDto {
+        name: e.name,
+        mode: if e.mode == EqMode::Graphic { "graphic".into() } else { "parametric".into() },
+        enabled: e.enabled,
+        preamp_db: e.preamp_db,
+        auto_preamp: e.auto_preamp,
+        bands: e
+            .bands
+            .into_iter()
+            .map(|b| EqBandDto { kind: kind_str(b.kind), freq: b.freq, gain_db: b.gain_db, q: b.q, enabled: b.enabled })
+            .collect(),
+    }
+}
+
+fn eq_from_dto(d: EqDto) -> anyhow::Result<EqSettings> {
+    let mut bands = Vec::with_capacity(d.bands.len());
+    for b in d.bands {
+        let kind: FilterKind = serde_json::from_value(serde_json::Value::String(b.kind.clone()))
+            .map_err(|_| anyhow::anyhow!("unknown filter kind {}", b.kind))?;
+        bands.push(EqBand { kind, freq: b.freq, gain_db: b.gain_db, q: b.q, enabled: b.enabled });
+    }
+    Ok(EqSettings {
+        name: d.name,
+        mode: if d.mode == "parametric" { EqMode::Parametric } else { EqMode::Graphic },
+        enabled: d.enabled,
+        preamp_db: d.preamp_db,
+        auto_preamp: d.auto_preamp,
+        bands,
+    })
+}
+
+pub fn current_eq() -> anyhow::Result<EqDto> {
+    Ok(eq_to_dto(core()?.engine_settings().eq))
+}
+
+pub fn set_eq(eq: EqDto) -> anyhow::Result<()> {
+    Ok(core()?.apply_eq(eq_from_dto(eq)?)?)
+}
+
+pub fn eq_presets() -> anyhow::Result<Vec<EqDto>> {
+    Ok(core()?.eq_presets()?.into_iter().map(eq_to_dto).collect())
+}
+
+pub fn save_eq_preset(eq: EqDto) -> anyhow::Result<()> {
+    Ok(core()?.save_eq_preset(eq_from_dto(eq)?)?)
+}
+
+/// Import an AutoEQ ParametricEQ.txt / Equalizer APO file's text.
+pub fn import_eq_preset(name: String, text: String) -> anyhow::Result<EqDto> {
+    Ok(eq_to_dto(core()?.import_eq_preset(&name, &text)?))
+}
+
+/// Exactly one of `minutes`, `tracks` or `end_of_album` should be set; all empty cancels.
+pub fn set_sleep_timer(
+    minutes: Option<f64>,
+    tracks: Option<u32>,
+    end_of_album: bool,
+    finish_track: bool,
+    fade_secs: f64,
+) -> anyhow::Result<()> {
+    let t = if let Some(m) = minutes {
+        Some(SleepTimer::After { secs: m * 60.0, finish_track, fade_secs })
+    } else if let Some(n) = tracks {
+        Some(SleepTimer::Tracks { count: n })
+    } else if end_of_album {
+        Some(SleepTimer::EndOfAlbum)
+    } else {
+        None
+    };
+    core()?.set_sleep_timer(t);
+    Ok(())
+}
+
+pub fn output_devices() -> Vec<String> {
+    waveline_core::engine::output::list_devices()
+}
+
+pub fn set_output_device(name: Option<String>) -> anyhow::Result<()> {
+    core()?.player().set_device(name);
+    Ok(())
+}

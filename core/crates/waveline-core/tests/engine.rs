@@ -7,11 +7,11 @@ use std::time::Duration;
 use common::*;
 use waveline_core::decode::{decode_all, AudioFormat};
 use waveline_core::dsp::gain::ReplayGainInfo;
+use waveline_core::engine::player::PlaybackState;
 use waveline_core::engine::{
     Backend, EngineSettings, EnqueuePosition, Player, PlayerConfig, PlayerEvent, QueueItem, RenderEvent, Renderer,
     RepeatMode, SleepTimer,
 };
-use waveline_core::engine::player::PlaybackState;
 
 const CD: AudioFormat = AudioFormat { sample_rate: 44_100, channels: 2 };
 
@@ -51,7 +51,9 @@ fn gapless_flac_pair_is_bit_exact() {
     assert!(rms_diff(&out, &reference) < 1e-7);
     let events = r.take_events();
     assert!(matches!(events[0], RenderEvent::TrackStarted { queue_index: 0, at_frame: 0, .. }));
-    assert!(events.iter().any(|e| matches!(e, RenderEvent::TrackStarted { queue_index: 1, at_frame, .. } if *at_frame == SPLIT)));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, RenderEvent::TrackStarted { queue_index: 1, at_frame, .. } if *at_frame == SPLIT)));
     assert!(events.iter().any(|e| matches!(e, RenderEvent::QueueEnded { at_frame } if *at_frame == TOTAL)));
 }
 

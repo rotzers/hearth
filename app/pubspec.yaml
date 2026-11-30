@@ -1,0 +1,30 @@
+name: waveline
+description: A fast, gapless, audiophile music player for local files.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Must match the Rust crate and flutter_rust_bridge_codegen version exactly.
+  flutter_rust_bridge: 2.13.0
+  rust_lib_waveline:
+    path: rust_builder
+  audio_service: ^0.18.15
+  audio_session: ^0.1.21
+  dynamic_color: ^1.7.0
+  file_picker: ^8.1.2
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

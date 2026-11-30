@@ -70,7 +70,8 @@ impl StreamResampler {
         if self.inner.is_none() {
             return;
         }
-        let expected = (self.in_frames as u128 * self.rate_out as u128 + self.rate_in as u128 / 2) / self.rate_in as u128;
+        let expected =
+            (self.in_frames as u128 * self.rate_out as u128 + self.rate_in as u128 / 2) / self.rate_in as u128;
         let expected = expected as u64;
         let mut guard = 0;
         while self.out_frames < expected && guard < 64 {
@@ -150,7 +151,8 @@ mod tests {
         assert_eq!(out.len(), 48_000);
         let expected = sine(48_000, 1_000.0, 48_000);
         // Compare the middle (edges have filter ramps).
-        let err: f32 = out[4_000..44_000].iter().zip(&expected[4_000..44_000]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        let err: f32 =
+            out[4_000..44_000].iter().zip(&expected[4_000..44_000]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(err < 0.01, "max error {err}");
     }
 

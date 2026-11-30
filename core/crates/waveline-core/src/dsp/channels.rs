@@ -22,9 +22,7 @@ pub fn convert(input: &[f32], in_ch: usize, out: &mut Vec<f32>, out_ch: usize) {
             }
             (_, n) => {
                 // Up- or cross-mixing between unusual layouts: keep shared channels, zero the rest.
-                for c in 0..n {
-                    out.push(if c < in_ch { f[c] } else { 0.0 });
-                }
+                out.extend(f.iter().copied().chain(std::iter::repeat(0.0)).take(n));
             }
         }
     }

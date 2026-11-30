@@ -75,7 +75,12 @@ mod tests {
     use super::*;
 
     fn info() -> ReplayGainInfo {
-        ReplayGainInfo { track_gain_db: Some(-6.0), track_peak: Some(0.9), album_gain_db: Some(-4.0), album_peak: Some(0.99) }
+        ReplayGainInfo {
+            track_gain_db: Some(-6.0),
+            track_peak: Some(0.9),
+            album_gain_db: Some(-4.0),
+            album_peak: Some(0.99),
+        }
     }
 
     #[test]

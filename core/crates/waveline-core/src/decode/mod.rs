@@ -55,8 +55,8 @@ fn codecs() -> &'static CodecRegistry {
 
 /// File extensions the decoder understands, lower case.
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "mp2", "m4a", "m4b", "mp4", "aac", "alac",
-    "caf", "ogg", "oga", "opus", "mka", "webm",
+    "flac", "wav", "wave", "aif", "aiff", "aifc", "mp3", "mp2", "m4a", "m4b", "mp4", "aac", "alac", "caf", "ogg",
+    "oga", "opus", "mka", "webm",
 ];
 
 pub fn is_supported_path(path: &Path) -> bool {
@@ -119,9 +119,7 @@ impl Decoder {
             .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
             .map_err(|e| unsupported(e.to_string()))?;
 
-        let track = reader
-            .default_track(TrackType::Audio)
-            .ok_or_else(|| unsupported("no audio track".into()))?;
+        let track = reader.default_track(TrackType::Audio).ok_or_else(|| unsupported("no audio track".into()))?;
         let track_id = track.id;
         let params = track
             .codec_params
@@ -158,9 +156,7 @@ impl Decoder {
                 manual.skip = g.delay;
                 container_delay = g.delay;
                 manual.limit = g.valid_frames;
-                total_frames = g
-                    .valid_frames
-                    .or_else(|| num_frames.map(|n| n.saturating_sub(g.delay)));
+                total_frames = g.valid_frames.or_else(|| num_frames.map(|n| n.saturating_sub(g.delay)));
             }
         }
 

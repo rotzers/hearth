@@ -97,7 +97,11 @@ pub fn parse_lrc(text: &str) -> Lyrics {
             }
         }
         clean.push_str(r);
-        let text = if words.is_empty() { clean.trim().to_string() } else { words.iter().map(|w| w.text.as_str()).collect::<String>().trim().to_string() };
+        let text = if words.is_empty() {
+            clean.trim().to_string()
+        } else {
+            words.iter().map(|w| w.text.as_str()).collect::<String>().trim().to_string()
+        };
         for t in times {
             lines.push(LyricLine { time_secs: t, text: text.clone(), words: words.clone() });
         }

@@ -1,0 +1,227 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../controller.dart';
+import '../rust/api/waveline.dart' as core;
+import '../theme.dart';
+import 'equalizer.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  core.ScanOptionsDto? _scan;
+
+  @override
+  void initState() {
+    super.initState();
+    core.getScanOptions().then((o) => setState(() => _scan = o));
+  }
+
+  Future<void> _saveScan(core.ScanOptionsDto o, {bool rescan = true}) async {
+    await core.setScanOptions(options: o);
+    setState(() => _scan = o);
+    if (rescan) await core.scanLibrary();
+  }
+
+  core.ScanOptionsDto _copyScan(core.ScanOptionsDto o, {List<String>? roots, List<String>? hidden, double? minDuration}) =>
+      core.ScanOptionsDto(
+        roots: roots ?? o.roots,
+        hidden: hidden ?? o.hidden,
+        minDurationSecs: minDuration ?? o.minDurationSecs,
+        respectNomedia: o.respectNomedia,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    final c = scope.controller;
+    final theme = scope.theme;
+    final scan = _scan;
+    final t = Theme.of(context).textTheme;
+    return ListenableBuilder(
+      listenable: Listenable.merge([c, theme]),
+      builder: (context, _) {
+        final s = c.settings;
+        return ListView(children: [
+          _Header('Library', t),
+          if (scan != null) ...[
+            for (final r in scan.roots)
+              ListTile(
+                leading: const Icon(Icons.folder),
+                title: Text(r),
+                trailing: IconButton(
+                  tooltip: 'Remove folder',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => _saveScan(_copyScan(scan, roots: [...scan.roots]..remove(r))),
+                ),
+              ),
+            ListTile(
+              leading: const Icon(Icons.create_new_folder_outlined),
+              title: const Text('Add music folder'),
+              onTap: () async {
+                final dir = await FilePicker.platform.getDirectoryPath();
+                if (dir != null && !scan.roots.contains(dir)) await _saveScan(_copyScan(scan, roots: [...scan.roots, dir]));
+              },
+            ),
+            for (final h in scan.hidden)
+              ListTile(
+                leading: const Icon(Icons.visibility_off_outlined),
+                title: Text(h),
+                subtitle: const Text('Hidden folder'),
+                trailing: IconButton(
+                  tooltip: 'Show again',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => _saveScan(_copyScan(scan, hidden: [...scan.hidden]..remove(h))),
+                ),
+              ),
+            ListTile(
+              leading: const Icon(Icons.visibility_off_outlined),
+              title: const Text('Hide a folder'),
+              onTap: () async {
+                final dir = await FilePicker.platform.getDirectoryPath();
+                if (dir != null) await _saveScan(_copyScan(scan, hidden: [...scan.hidden, dir]));
+              },
+            ),
+            ListTile(
+              title: Text('Ignore tracks shorter than ${scan.minDurationSecs.round()} s'),
+              subtitle: Slider(
+                min: 0,
+                max: 120,
+                divisions: 24,
+                value: scan.minDurationSecs.clamp(0.0, 120.0),
+                onChanged: (v) => setState(() => _scan = _copyScan(scan, minDuration: v)),
+                onChangeEnd: (v) => _saveScan(_copyScan(scan, minDuration: v)),
+              ),
+            ),
+            ListTile(leading: const Icon(Icons.refresh), title: const Text('Rescan library'), onTap: core.scanLibrary),
+            ListTile(
+              leading: const Icon(Icons.backup_outlined),
+              title: const Text('Back up library'),
+              subtitle: const Text('Play history, ratings, playlists, EQ presets and settings in one file'),
+              onTap: () async {
+                final dest = await FilePicker.platform.saveFile(fileName: 'waveline.wlbackup');
+                if (dest != null) await core.backupLibrary(destPath: dest);
+              },
+            ),
+          ],
+          if (s != null) ...[
+            _Header('Playback', t),
+            ListTile(
+              title: Text(s.crossfadeSecs == 0 ? 'Crossfade: off (gapless)' : 'Crossfade: ${s.crossfadeSecs.toStringAsFixed(1)} s'),
+              subtitle: Slider(
+                min: 0,
+                max: 12,
+                divisions: 24,
+                value: s.crossfadeSecs.clamp(0.0, 12.0),
+                onChanged: (v) => c.updateSettings((x) => copySettings(x, crossfadeSecs: v)),
+              ),
+            ),
+            SwitchListTile(
+              title: const Text('Smart crossfade'),
+              subtitle: const Text('Never crossfade between consecutive tracks of an album'),
+              value: s.smartCrossfade,
+              onChanged: (v) => c.updateSettings((x) => copySettings(x, smartCrossfade: v)),
+            ),
+            ListTile(
+              title: const Text('Volume normalisation (ReplayGain)'),
+              trailing: DropdownButton<String>(
+                value: s.replayGainMode,
+                onChanged: (v) => c.updateSettings((x) => copySettings(x, replayGainMode: v)),
+                items: const [
+                  DropdownMenuItem(value: 'off', child: Text('Off')),
+                  DropdownMenuItem(value: 'track', child: Text('Track')),
+                  DropdownMenuItem(value: 'album', child: Text('Album')),
+                  DropdownMenuItem(value: 'smart', child: Text('Smart')),
+                ],
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.equalizer),
+              title: const Text('Equalizer'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EqualizerScreen())),
+            ),
+            SwitchListTile(
+              title: const Text('Peak limiter'),
+              subtitle: const Text('Prevents clipping from EQ boosts. Adds 2 ms latency'),
+              value: s.limiter,
+              onChanged: (v) => c.updateSettings((x) => copySettings(x, limiter: v)),
+            ),
+            ListTile(
+              title: Text('Balance ${s.balance == 0 ? 'centre' : s.balance < 0 ? 'left ${(-s.balance * 100).round()}%' : 'right ${(s.balance * 100).round()}%'}'),
+              subtitle: Slider(
+                min: -1,
+                max: 1,
+                divisions: 40,
+                value: s.balance.clamp(-1.0, 1.0),
+                onChanged: (v) => c.updateSettings((x) => copySettings(x, balance: v)),
+              ),
+            ),
+            SwitchListTile(
+              title: const Text('Mono'),
+              value: s.mono,
+              onChanged: (v) => c.updateSettings((x) => copySettings(x, mono: v)),
+            ),
+          ],
+          _Header('Appearance', t),
+          ListTile(
+            title: const Text('Theme'),
+            trailing: SegmentedButton<AppThemeMode>(
+              segments: const [
+                ButtonSegment(value: AppThemeMode.system, label: Text('Auto')),
+                ButtonSegment(value: AppThemeMode.light, label: Text('Light')),
+                ButtonSegment(value: AppThemeMode.dark, label: Text('Dark')),
+                ButtonSegment(value: AppThemeMode.oled, label: Text('OLED')),
+              ],
+              selected: {theme.mode},
+              onSelectionChanged: (v) => theme.setMode(v.first),
+            ),
+          ),
+          ListTile(
+            title: const Text('Colours'),
+            trailing: DropdownButton<ColorSource>(
+              value: theme.source,
+              onChanged: (v) => theme.setSource(v!),
+              items: const [
+                DropdownMenuItem(value: ColorSource.albumArt, child: Text('From album art')),
+                DropdownMenuItem(value: ColorSource.wallpaper, child: Text('System / wallpaper')),
+                DropdownMenuItem(value: ColorSource.fixed, child: Text('Fixed accent')),
+              ],
+            ),
+          ),
+          if (theme.source == ColorSource.fixed)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(spacing: 8, children: [
+                for (final col in const [Color(0xFF5B6CFF), Colors.teal, Colors.deepOrange, Colors.pink, Colors.green, Colors.amber])
+                  InkWell(
+                    onTap: () => theme.setSeed(col),
+                    child: CircleAvatar(backgroundColor: col, child: theme.seed.toARGB32() == col.toARGB32() ? const Icon(Icons.check) : null),
+                  ),
+              ]),
+            ),
+          _Header('About', t),
+          ListTile(title: const Text('Waveline'), subtitle: Text('Core ${core.coreVersion()} · MPL-2.0')),
+        ]);
+      },
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header(this.text, this.t);
+
+  final String text;
+  final TextTheme t;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
+        child: Text(text, style: t.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
+      );
+}

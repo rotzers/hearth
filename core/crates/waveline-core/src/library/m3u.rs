@@ -24,7 +24,10 @@ pub fn parse(text: &str, base_dir: &Path) -> Vec<M3uEntry> {
         }
         if let Some(info) = line.strip_prefix("#EXTINF:") {
             let (dur, title) = info.split_once(',').unwrap_or((info, ""));
-            pending = (dur.trim().parse().ok().filter(|d: &f64| *d >= 0.0), Some(title.trim().to_string()).filter(|t| !t.is_empty()));
+            pending = (
+                dur.trim().parse().ok().filter(|d: &f64| *d >= 0.0),
+                Some(title.trim().to_string()).filter(|t| !t.is_empty()),
+            );
             continue;
         }
         if line.starts_with('#') {
@@ -147,7 +150,8 @@ mod tests {
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("wl-m3u-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("pl")).unwrap();
-        let entries = vec![M3uEntry { path: dir.join("music/x.flac"), duration_secs: Some(61.4), title: Some("X".into()) }];
+        let entries =
+            vec![M3uEntry { path: dir.join("music/x.flac"), duration_secs: Some(61.4), title: Some("X".into()) }];
         let file = dir.join("pl/list.m3u8");
         write(&file, &entries, true).unwrap();
         assert!(std::fs::read_to_string(&file).unwrap().contains("../music/x.flac"));

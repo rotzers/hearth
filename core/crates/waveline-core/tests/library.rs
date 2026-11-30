@@ -9,7 +9,8 @@ use common::have_ffmpeg;
 use waveline_core::library::backup;
 use waveline_core::library::m3u::{self, M3uEntry};
 use waveline_core::library::{
-    scan, AlbumSort, ArtistRole, Library, Rule, RuleField, RuleOp, ScanOptions, SmartRules, SmartSort, TagEdit, TagField,
+    scan, AlbumSort, ArtistRole, Library, Rule, RuleField, RuleOp, ScanOptions, SmartRules, SmartSort, TagEdit,
+    TagField,
 };
 
 fn make(path: &Path, secs: f64, codec: &[&str], meta: &[(&str, &str)]) {
@@ -52,18 +53,47 @@ fn fixture(name: &str) -> Fixture {
             &music.join(format!("Daft Punk/Discovery/0{} {title}.flac", i + 1)),
             4.0,
             flac,
-            &[("title", title), ("artist", "Daft Punk"), ("album", "Discovery"), ("album_artist", "Daft Punk"), ("genre", "Electronic"), ("date", "2001"), ("track", &n)],
+            &[
+                ("title", title),
+                ("artist", "Daft Punk"),
+                ("album", "Discovery"),
+                ("album_artist", "Daft Punk"),
+                ("genre", "Electronic"),
+                ("date", "2001"),
+                ("track", &n),
+            ],
         );
     }
     make(
         &music.join("Misc/Get Lucky.flac"),
         4.0,
         flac,
-        &[("title", "Get Lucky"), ("artist", "Daft Punk feat. Pharrell Williams"), ("album", "Random Access Memories"), ("genre", "Disco;Funk"), ("date", "2013-05-17")],
+        &[
+            ("title", "Get Lucky"),
+            ("artist", "Daft Punk feat. Pharrell Williams"),
+            ("album", "Random Access Memories"),
+            ("genre", "Disco;Funk"),
+            ("date", "2013-05-17"),
+        ],
     );
-    make(&music.join("Misc/Get Lucky (128k).mp3"), 4.0, mp3, &[("title", "Get Lucky"), ("artist", "Daft Punk"), ("album", "Singles")]);
-    make(&music.join("Rock/Back in Black.flac"), 4.0, flac, &[("title", "Back in Black"), ("artist", "AC/DC"), ("genre", "Rock"), ("date", "1980")]);
-    make(&music.join("Jazz/So What.flac"), 4.0, flac, &[("title", "So What"), ("artist", "Miles Davis"), ("genre", "Jazz"), ("date", "1959")]);
+    make(
+        &music.join("Misc/Get Lucky (128k).mp3"),
+        4.0,
+        mp3,
+        &[("title", "Get Lucky"), ("artist", "Daft Punk"), ("album", "Singles")],
+    );
+    make(
+        &music.join("Rock/Back in Black.flac"),
+        4.0,
+        flac,
+        &[("title", "Back in Black"), ("artist", "AC/DC"), ("genre", "Rock"), ("date", "1980")],
+    );
+    make(
+        &music.join("Jazz/So What.flac"),
+        4.0,
+        flac,
+        &[("title", "So What"), ("artist", "Miles Davis"), ("genre", "Jazz"), ("date", "1959")],
+    );
     make(&music.join("Voice/note.mp3"), 1.0, mp3, &[("title", "Voice note")]);
     make(&music.join("Hidden/secret.flac"), 4.0, flac, &[("title", "Secret")]);
     make(&music.join("Ringtones/ring.flac"), 4.0, flac, &[("title", "Ring")]);
@@ -126,7 +156,11 @@ fn scan_browse_search_and_rescan() {
 
     // Edit a tag through the writer, delete a file, rescan.
     let so_what = f.music.join("Jazz/So What.flac");
-    waveline_core::library::tags::write(&so_what, &TagEdit::default().set(TagField::Title, "So What (Live)").set(TagField::Genre, "Modal Jazz")).unwrap();
+    waveline_core::library::tags::write(
+        &so_what,
+        &TagEdit::default().set(TagField::Title, "So What (Live)").set(TagField::Genre, "Modal Jazz"),
+    )
+    .unwrap();
     std::fs::remove_file(f.music.join("Rock/Back in Black.flac")).unwrap();
     // Make sure the mtime differs even on coarse filesystems.
     let t = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
@@ -173,7 +207,12 @@ fn rules_mixes_duplicates_playlists_and_backup() {
     // Injection-shaped input is just a value.
     let evil = SmartRules {
         match_all: true,
-        rules: vec![Rule { field: RuleField::Title, op: RuleOp::Contains, value: "'; DROP TABLE tracks; --".into(), value2: None }],
+        rules: vec![Rule {
+            field: RuleField::Title,
+            op: RuleOp::Contains,
+            value: "'; DROP TABLE tracks; --".into(),
+            value2: None,
+        }],
         groups: vec![],
         limit: None,
         sort: SmartSort::Title,

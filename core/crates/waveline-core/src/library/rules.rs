@@ -254,7 +254,8 @@ fn compile_group(g: &SmartRules, args: &mut Vec<SqlValue>, now: i64) -> Result<S
 
 impl Library {
     pub fn evaluate_rules(&self, rules: &SmartRules) -> Result<Vec<Track>> {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         let mut args: Vec<SqlValue> = Vec::new();
         let filter = compile_group(rules, &mut args, now)?;
         let dir = if rules.descending { "DESC" } else { "ASC" };

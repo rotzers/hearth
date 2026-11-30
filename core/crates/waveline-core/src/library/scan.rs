@@ -40,7 +40,14 @@ fn thirty() -> f64 {
 
 impl ScanOptions {
     pub fn new(roots: Vec<PathBuf>) -> Self {
-        Self { roots, hidden: Vec::new(), respect_nomedia: true, min_duration_secs: 30.0, split: SplitConfig::default(), force: false }
+        Self {
+            roots,
+            hidden: Vec::new(),
+            respect_nomedia: true,
+            min_duration_secs: 30.0,
+            split: SplitConfig::default(),
+            force: false,
+        }
     }
 }
 
@@ -90,11 +97,17 @@ pub fn scan(lib: &mut Library, opts: &ScanOptions, mut progress: impl FnMut(&Sca
             true
         });
         for entry in walker.filter_map(|e| e.ok()) {
-            if !entry.file_type().is_file() || !is_supported_path(entry.path()) || is_hidden(entry.path(), &opts.hidden) {
+            if !entry.file_type().is_file() || !is_supported_path(entry.path()) || is_hidden(entry.path(), &opts.hidden)
+            {
                 continue;
             }
             if let Ok(meta) = entry.metadata() {
-                let mtime = meta.modified().ok().and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
                 found.push((entry.path().to_path_buf(), meta.len(), mtime));
             }
         }
@@ -109,7 +122,9 @@ pub fn scan(lib: &mut Library, opts: &ScanOptions, mut progress: impl FnMut(&Sca
     let seen: HashSet<&PathBuf> = found.iter().map(|(p, _, _)| p).collect();
     let to_read: Vec<&(PathBuf, u64, i64)> = found
         .iter()
-        .filter(|(p, size, mtime)| opts.force || known.get(p).map(|k| k.size != *size || k.mtime != *mtime).unwrap_or(true))
+        .filter(|(p, size, mtime)| {
+            opts.force || known.get(p).map(|k| k.size != *size || k.mtime != *mtime).unwrap_or(true)
+        })
         .collect();
     report.unchanged = (found.len() - to_read.len()) as u32;
 
@@ -127,7 +142,9 @@ pub fn scan(lib: &mut Library, opts: &ScanOptions, mut progress: impl FnMut(&Sca
                     let split = &opts.split;
                     s.spawn(move || {
                         part.iter()
-                            .map(|(p, size, mtime)| (p.clone(), *size, *mtime, tags::read(p, split).map_err(|e| e.to_string())))
+                            .map(|(p, size, mtime)| {
+                                (p.clone(), *size, *mtime, tags::read(p, split).map_err(|e| e.to_string()))
+                            })
                             .collect::<Vec<_>>()
                     })
                 })
@@ -138,7 +155,11 @@ pub fn scan(lib: &mut Library, opts: &ScanOptions, mut progress: impl FnMut(&Sca
         let mut short_ids = Vec::new();
         for (path, size, mtime, res) in results {
             match res {
-                Ok(t) if opts.min_duration_secs > 0.0 && t.duration_secs > 0.0 && t.duration_secs < opts.min_duration_secs => {
+                Ok(t)
+                    if opts.min_duration_secs > 0.0
+                        && t.duration_secs > 0.0
+                        && t.duration_secs < opts.min_duration_secs =>
+                {
                     report.skipped_short += 1;
                     if let Some(k) = known.get(&path) {
                         short_ids.push(k.id);
