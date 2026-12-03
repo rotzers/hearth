@@ -31,7 +31,7 @@ it. The MPRIS test needs `dbus-daemon` and `gdbus` and skips itself without them
 
 ```sh
 cd core
-cargo test --workspace        # 95 tests: gapless per format, engine, library, sonic analysis, lyrics, MPRIS, remote
+cargo test --workspace        # 100 tests: gapless per format, engine, library, sonic analysis, lyrics, sync, MPRIS, remote
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check licenses     # no GPL/AGPL dependencies (App Store compatibility)
 ```

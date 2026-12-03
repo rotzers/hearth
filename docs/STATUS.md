@@ -1,6 +1,6 @@
 # Implementation status
 
-As of 3 December 2026 (Phase 4 in progress). "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
+As of 3 December 2026 (Phases 1–4 written). "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
 written but **not yet compiled or run** (the development sandbox could not install Flutter).
 The same goes for the Kotlin and Swift files in `app/native` (widgets, floating lyrics).
 
@@ -62,7 +62,7 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | Classical mode: works per recording, movement order, work/movement from titles | Done | Works tab (opt-in) | |
 | LAN remote: browser control with PIN | Done (HTTP + headless-browser tested) | Settings | Plain HTTP on the LAN |
 | Audiobook resume threshold | Done | Settings | |
-| Device-to-device sync | Not started | — | Phase 4, next |
+| Device-to-device sync: plays, ratings, favourites, resume points, playlists | Done (merge rules, folder, file and LAN tested) | Settings → Sync between devices | No account or server; shared folder, Wi-Fi (remote PIN) or file |
 
 ## Next steps
 
@@ -77,4 +77,5 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
    the imports over before it is removed.
 6. Check sonic analysis on real music: tempo and key were tuned on synthetic signals, which are
    cleaner than recordings (`waveline analyze *.flac` prints what it finds).
-7. Device-to-device sync of play history, ratings and playlists.
+7. Try sync between two real devices with different file layouts; matching relies on tags, so
+   badly tagged files only sync if they're tagged the same everywhere.

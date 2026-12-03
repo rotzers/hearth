@@ -90,6 +90,10 @@ class PlayerController extends ChangeNotifier {
         messages.add('Library updated: ${e.message ?? ''}');
       case 'play_recorded':
         break;
+      case 'synced':
+        // Play counts, ratings or playlists changed from another device.
+        libraryVersion.value++;
+        messages.add('Synced with ${e.message ?? 'another device'}');
     }
     notifyListeners();
   }

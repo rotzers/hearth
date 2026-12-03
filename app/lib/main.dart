@@ -9,6 +9,7 @@ import 'src/app.dart';
 import 'src/controller.dart';
 import 'src/floating_lyrics.dart';
 import 'src/layout_prefs.dart';
+import 'src/screens/sync.dart';
 import 'src/media_handler.dart';
 import 'src/rust/api/waveline.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -58,6 +59,9 @@ Future<void> main() async {
   // Lyrics over other apps (Android). Desktop has the mini lyrics window instead.
   final floating = FloatingLyricsService(controller);
   await floating.start();
+
+  // Shared-folder sync, if set up (not awaited: never delays startup).
+  SyncScreen.syncFolderOnStart();
 
   final theme = ThemeController();
   await theme.load();

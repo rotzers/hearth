@@ -8,6 +8,7 @@ import '../rust/api/waveline.dart' as core;
 import '../theme.dart';
 import 'equalizer.dart';
 import 'layout_settings.dart';
+import 'sync.dart';
 import 'tools.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -271,6 +272,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               await core.setLyricsInMetadata(enabled: v);
               setState(() => _lyricsInMeta = v);
             },
+          ),
+          _Header('Devices', t),
+          ListTile(
+            leading: const Icon(Icons.sync),
+            title: const Text('Sync between devices'),
+            subtitle: const Text('Play counts, ratings, favourites, resume points and playlists. No account or server'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SyncScreen())),
           ),
           _Header('Remote control', t),
           SwitchListTile(
