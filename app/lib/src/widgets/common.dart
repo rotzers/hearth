@@ -2,10 +2,12 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 
 import '../app.dart';
 import '../rust/api/waveline.dart' as core;
 import '../screens/now_playing.dart';
+import '../screens/track_list.dart';
 
 String formatDuration(double secs) {
   if (secs.isNaN || secs < 0) secs = 0;
@@ -105,6 +107,10 @@ class TrackTile extends StatelessWidget {
                 c.libraryVersion.value++;
               case 'tags':
                 if (context.mounted) await showTagEditor(context, [track]);
+              case 'radio':
+                await startRadio(context, track.id);
+              case 'similar':
+                if (context.mounted) await showSimilar(context, track);
             }
           },
           itemBuilder: (_) => [
@@ -112,6 +118,8 @@ class TrackTile extends StatelessWidget {
             const PopupMenuItem(value: 'queue', child: Text('Add to queue')),
             PopupMenuItem(value: 'fav', child: Text(track.favourite ? 'Remove favourite' : 'Favourite')),
             const PopupMenuItem(value: 'tags', child: Text('Edit tags…')),
+            const PopupMenuItem(value: 'radio', child: Text('Start radio')),
+            const PopupMenuItem(value: 'similar', child: Text('Sounds like this…')),
           ],
         ),
       ]),
@@ -262,4 +270,35 @@ class LibraryFutureBuilder<T> extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Replace the queue with tracks that sound like this one.
+Future<void> startRadio(BuildContext context, int trackId) async {
+  final c = AppScope.of(context).controller;
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final n = await core.playRadio(trackId: trackId, count: 50);
+    await c.refreshQueue();
+    messenger.showSnackBar(SnackBar(content: Text('Radio: $n tracks')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(e is AnyhowException ? e.message : '$e')));
+  }
+}
+
+Future<void> showSimilar(BuildContext context, core.TrackDto track) => Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TrackListScreen(
+        title: 'Sounds like ${track.title}',
+        load: () => core.similarTracks(trackId: track.id, limit: 50),
+      ),
+    ));
+
+/// "128 BPM · A minor (8A) · energy 72 %", or null before analysis.
+String? featuresLine(core.TrackFeaturesDto? f) {
+  if (f == null) return null;
+  return [
+    f.bpm == null ? 'no steady beat' : '${f.bpm!.round()} BPM',
+    '${f.keyName} (${f.camelot})',
+    'energy ${(f.energy * 100).round()} %',
+  ].join(' · ');
 }

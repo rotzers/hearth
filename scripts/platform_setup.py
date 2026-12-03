@@ -7,7 +7,7 @@ Android: foreground media service, media buttons, Android Auto, storage permissi
 iOS:     background audio, Files-app sharing so users can copy music into the app; stages the
          WidgetKit extension sources (app/native/ios). Adding the extension target is a
          one-time step in Xcode: see docs/WIDGETS.md.
-macOS:   user-selected folder access, network (opt-in lyrics), audio output.
+macOS:   user-selected folder access, network client (opt-in lyrics) and server (LAN remote).
 """
 
 import pathlib
@@ -45,6 +45,9 @@ def android() -> None:
             "android.permission.READ_MEDIA_AUDIO",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.SYSTEM_ALERT_WINDOW",
+            # Release builds get no network access by default: needed for opt-in online lyrics
+            # and the LAN remote.
+            "android.permission.INTERNET",
         ]
         for p in perms:
             if p not in s:
@@ -172,6 +175,11 @@ def ios() -> None:
         s = plist_add(s, "UIBackgroundModes", "<array>\n\t\t<string>audio</string>\n\t</array>")
         s = plist_add(s, "UIFileSharingEnabled", "<true/>")
         s = plist_add(s, "LSSupportsOpeningDocumentsInPlace", "<true/>")
+        s = plist_add(
+            s,
+            "NSLocalNetworkUsageDescription",
+            "<string>Lets you control playback from a browser on your Wi-Fi when you turn on Remote control.</string>",
+        )
         return s
 
     patch(APP / "ios/Runner/Info.plist", info)
@@ -194,6 +202,8 @@ def macos() -> None:
         s = plist_add(s, "com.apple.security.files.user-selected.read-write", "<true/>")
         s = plist_add(s, "com.apple.security.files.bookmarks.app-scope", "<true/>")
         s = plist_add(s, "com.apple.security.network.client", "<true/>")
+        # LAN remote (off unless the user starts it).
+        s = plist_add(s, "com.apple.security.network.server", "<true/>")
         return s
 
     patch(APP / "macos/Runner/DebugProfile.entitlements", ent)

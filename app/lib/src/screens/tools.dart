@@ -4,6 +4,7 @@ import '../app.dart';
 import '../rust/api/waveline.dart' as core;
 import '../widgets/common.dart';
 import 'album.dart';
+import 'track_list.dart';
 
 /// Library maintenance: a health overview plus the slow jobs (loudness, quality, verification).
 /// Jobs report progress through the controller's banner ("job_progress" events).
@@ -16,12 +17,14 @@ class ToolsScreen extends StatefulWidget {
 
 class _ToolsScreenState extends State<ToolsScreen> {
   Future<core.HealthDto>? _health;
+  Future<core.CoverageDto>? _coverage;
   String? _running;
 
   @override
   void initState() {
     super.initState();
     _health = core.healthReport();
+    _coverage = core.analysisCoverage();
   }
 
   Future<void> _run(String name, Future<void> Function() job) async {
@@ -64,6 +67,45 @@ class _ToolsScreenState extends State<ToolsScreen> {
         ValueListenableBuilder<String?>(
           valueListenable: c.scanMessage,
           builder: (_, msg, __) => busy ? ListTile(leading: const CircularProgressIndicator(), title: Text(msg ?? '$_running…')) : const SizedBox.shrink(),
+        ),
+        FutureBuilder<core.CoverageDto>(
+          future: _coverage,
+          builder: (context, snap) {
+            final cov = snap.data;
+            final left = cov == null ? null : cov.total - cov.analyzed;
+            final analysing = _running == 'Sound analysis';
+            return ListTile(
+              leading: const Icon(Icons.multitrack_audio),
+              title: const Text('Analyse sound'),
+              subtitle: Text([
+                'Tempo, key and energy for radio, "sounds like", smart playlists and duplicate finding. '
+                    'Runs on this device; nothing is uploaded.',
+                if (cov != null) '${cov.analyzed} of ${cov.total} tracks done.',
+              ].join(' ')),
+              isThreeLine: true,
+              enabled: analysing || (!busy && left != 0),
+              trailing: analysing
+                  ? TextButton(onPressed: core.cancelJobs, child: const Text('Stop'))
+                  : null,
+              onTap: analysing
+                  ? null
+                  : () => _run('Sound analysis', () async {
+                        final r = await core.analyzeLibrary(threads: 0);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text('${r.analyzed} tracks analysed${r.failed.isEmpty ? '' : ', ${r.failed.length} failed'}'),
+                        ));
+                        setState(() => _coverage = core.analysisCoverage());
+                      }),
+            );
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.fingerprint),
+          title: const Text('Same recording, different files'),
+          subtitle: const Text('Duplicates found by sound, whatever their tags or format (needs sound analysis)'),
+          enabled: !busy,
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DuplicatesScreen(bySound: true))),
         ),
         ListTile(
           leading: const Icon(Icons.graphic_eq),

@@ -70,6 +70,10 @@ pub struct TrackDto {
     pub favourite: bool,
     pub rating: Option<u8>,
     pub play_count: u32,
+    /// Classical: the work this is a movement of, and the movement's own name and number.
+    pub work: Option<String>,
+    pub movement: Option<String>,
+    pub movement_no: Option<u32>,
 }
 
 impl From<library::Track> for TrackDto {
@@ -94,6 +98,9 @@ impl From<library::Track> for TrackDto {
             favourite: t.favourite,
             rating: t.rating,
             play_count: t.play_count,
+            work: t.work,
+            movement: t.movement,
+            movement_no: t.movement_no,
         }
     }
 }
@@ -1035,4 +1042,155 @@ pub fn get_lyrics_in_metadata() -> anyhow::Result<bool> {
 /// audio_service instead. Errors are non-fatal (e.g. no D-Bus session).
 pub fn enable_media_controls() -> anyhow::Result<()> {
     Ok(core()?.enable_media_controls(None)?)
+}
+
+// ----- sonic analysis ---------------------------------------------------------------------------
+
+pub struct TrackFeaturesDto {
+    /// None: no steady beat.
+    pub bpm: Option<f32>,
+    /// "A minor"
+    pub key_name: String,
+    /// "8A"
+    pub camelot: String,
+    /// 0–1
+    pub energy: f32,
+    pub brightness_hz: f32,
+    pub dynamics_db: f32,
+}
+
+pub fn track_features(track_id: i64) -> anyhow::Result<Option<TrackFeaturesDto>> {
+    Ok(core()?.track_features(track_id)?.map(|f| TrackFeaturesDto {
+        bpm: f.bpm,
+        key_name: f.key_name,
+        camelot: f.camelot,
+        energy: f.energy,
+        brightness_hz: f.brightness_hz,
+        dynamics_db: f.dynamics_db,
+    }))
+}
+
+pub struct AnalysisReportDto {
+    pub analyzed: u32,
+    pub failed: Vec<String>,
+}
+
+/// Analyse tracks not analysed yet ("job_progress" events with message "sonic"). `threads` 0 =
+/// all cores but one; phones may prefer 1–2 to stay cool.
+pub fn analyze_library(threads: u32) -> anyhow::Result<AnalysisReportDto> {
+    let r = core()?.analyze_library(threads as usize)?;
+    Ok(AnalysisReportDto {
+        analyzed: r.analyzed,
+        failed: r.failed.into_iter().map(|(p, e)| format!("{}: {e}", p.display())).collect(),
+    })
+}
+
+/// Stop a running analysis after the current tracks (what's done is kept).
+#[frb(sync)]
+pub fn cancel_jobs() {
+    if let Ok(c) = core() {
+        c.cancel_jobs();
+    }
+}
+
+pub struct CoverageDto {
+    pub analyzed: u32,
+    pub total: u32,
+}
+
+pub fn analysis_coverage() -> anyhow::Result<CoverageDto> {
+    let (analyzed, total) = core()?.analysis_coverage()?;
+    Ok(CoverageDto { analyzed, total })
+}
+
+pub fn similar_tracks(track_id: i64, limit: u32) -> anyhow::Result<Vec<TrackDto>> {
+    Ok(tracks(core()?.similar_tracks(track_id, limit as usize)?))
+}
+
+/// Replace the queue with a radio station seeded by this track. Returns tracks queued.
+pub fn play_radio(track_id: i64, count: u32) -> anyhow::Result<u32> {
+    Ok(core()?.play_radio(track_id, count as usize)? as u32)
+}
+
+/// Same recording in several files, found by sound.
+pub fn acoustic_duplicates() -> anyhow::Result<Vec<Vec<TrackDto>>> {
+    Ok(core()?.acoustic_duplicates()?.into_iter().map(tracks).collect())
+}
+
+// ----- classical --------------------------------------------------------------------------------
+
+pub struct WorkDto {
+    pub title: String,
+    pub composer: Option<String>,
+    pub album_id: Option<i64>,
+    pub album: Option<String>,
+    pub performer: Option<String>,
+    pub year: Option<i32>,
+    pub movements: u32,
+    pub duration_secs: f64,
+    pub first_track_id: i64,
+}
+
+pub fn works(composer: Option<String>) -> anyhow::Result<Vec<WorkDto>> {
+    Ok(core()?
+        .works(composer.as_deref())?
+        .into_iter()
+        .map(|w| WorkDto {
+            title: w.title,
+            composer: w.composer,
+            album_id: w.album_id,
+            album: w.album,
+            performer: w.performer,
+            year: w.year,
+            movements: w.movements,
+            duration_secs: w.duration_secs,
+            first_track_id: w.first_track_id,
+        })
+        .collect())
+}
+
+pub fn work_tracks(work: String, album_id: Option<i64>) -> anyhow::Result<Vec<TrackDto>> {
+    Ok(tracks(core()?.work_tracks(&work, album_id)?))
+}
+
+pub fn play_work(work: String, album_id: Option<i64>, start: u32) -> anyhow::Result<()> {
+    Ok(core()?.play_work(&work, album_id, start as usize)?)
+}
+
+// ----- LAN remote -------------------------------------------------------------------------------
+
+pub struct RemoteInfoDto {
+    pub port: u16,
+    pub pin: String,
+    pub urls: Vec<String>,
+}
+
+fn remote_dto(i: waveline_core::remote::RemoteInfo) -> RemoteInfoDto {
+    RemoteInfoDto { port: i.port, pin: i.pin, urls: i.urls }
+}
+
+/// Start the browser remote (new PIN each time). Port 0 = any free port.
+pub fn start_remote(port: u16) -> anyhow::Result<RemoteInfoDto> {
+    Ok(remote_dto(core()?.start_remote(port)?))
+}
+
+pub fn stop_remote() -> anyhow::Result<()> {
+    core()?.stop_remote();
+    Ok(())
+}
+
+#[frb(sync)]
+pub fn remote_info() -> Option<RemoteInfoDto> {
+    core().ok()?.remote_info().map(remote_dto)
+}
+
+// ----- audiobooks -------------------------------------------------------------------------------
+
+/// Tracks at least this long (seconds) resume where they were left.
+pub fn get_bookmark_min_secs() -> anyhow::Result<f64> {
+    Ok(core()?.bookmark_min_secs())
+}
+
+pub fn set_bookmark_min_secs(secs: f64) -> anyhow::Result<()> {
+    Ok(core()?.set_bookmark_min_secs(secs)?)
 }

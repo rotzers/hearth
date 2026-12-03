@@ -60,50 +60,48 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 selectedIcon: const Icon(Icons.lyrics),
                 onPressed: () => setState(() => _lyricsToggle = !showLyrics),
               ),
-              if (MiniLyricsMode.supported)
-                IconButton(
-                  tooltip: 'Mini lyrics window (stays on top)',
-                  icon: const Icon(Icons.picture_in_picture_alt_outlined),
-                  onPressed: MiniLyricsMode.instance.enter,
-                )
-              else if (FloatingLyricsService.supported)
-                ListenableBuilder(
-                  listenable: AppScope.of(context).floating,
-                  builder: (context, _) {
-                    final f = AppScope.of(context).floating;
-                    return IconButton(
-                      tooltip: 'Floating lyrics over other apps',
-                      isSelected: f.enabled,
-                      icon: const Icon(Icons.picture_in_picture_alt_outlined),
-                      selectedIcon: const Icon(Icons.picture_in_picture_alt),
-                      onPressed: () async {
-                        final ok = await f.setEnabled(!f.enabled);
-                        if (!ok && !f.enabled && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                            content: Text('Allow "Display over other apps" for Waveline, then tap again'),
-                          ));
-                        }
-                      },
-                    );
-                  },
-                ),
-              if (showLyrics && cur?.trackId != null)
-                IconButton(
-                  tooltip: 'Edit lyrics',
-                  icon: const Icon(Icons.edit_note),
-                  onPressed: () => _editLyrics(context, cur!, s.durationSecs),
-                ),
-              IconButton(
-                tooltip: 'Equalizer',
-                icon: const Icon(Icons.equalizer),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EqualizerScreen())),
-              ),
-              IconButton(
-                tooltip: 'Sleep timer',
-                icon: Icon(s.sleepActive ? Icons.bedtime : Icons.bedtime_outlined),
-                onPressed: () => _sleepTimer(context),
-              ),
               IconButton(tooltip: 'Queue', icon: const Icon(Icons.queue_music), onPressed: () => _queue(context)),
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                onSelected: (v) async {
+                  switch (v) {
+                    case 'radio':
+                      await startRadio(context, cur!.trackId!);
+                    case 'mini':
+                      await MiniLyricsMode.instance.enter();
+                    case 'floating':
+                      final f = AppScope.of(context).floating;
+                      final ok = await f.setEnabled(!f.enabled);
+                      if (!ok && !f.enabled && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('Allow "Display over other apps" for Waveline, then try again'),
+                        ));
+                      }
+                    case 'edit_lyrics':
+                      await _editLyrics(context, cur!, s.durationSecs);
+                    case 'eq':
+                      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EqualizerScreen()));
+                    case 'sleep':
+                      await _sleepTimer(context);
+                  }
+                },
+                itemBuilder: (context) {
+                  final floating = AppScope.of(context).floating;
+                  PopupMenuItem<String> item(String v, IconData icon, String label) =>
+                      PopupMenuItem(value: v, child: ListTile(leading: Icon(icon), title: Text(label), contentPadding: EdgeInsets.zero));
+                  return [
+                    if (cur?.trackId != null) item('radio', Icons.radio, 'Start radio from this song'),
+                    if (cur?.trackId != null) item('edit_lyrics', Icons.edit_note, 'Edit lyrics'),
+                    if (MiniLyricsMode.supported) item('mini', Icons.picture_in_picture_alt_outlined, 'Mini lyrics window'),
+                    if (FloatingLyricsService.supported)
+                      item('floating', Icons.picture_in_picture_alt_outlined,
+                          floating.enabled ? 'Hide floating lyrics' : 'Floating lyrics'),
+                    item('eq', Icons.equalizer, 'Equalizer'),
+                    item('sleep', s.sleepActive ? Icons.bedtime : Icons.bedtime_outlined,
+                        s.sleepActive ? 'Sleep timer (on)' : 'Sleep timer'),
+                  ];
+                },
+              ),
             ],
           ),
           body: cur == null
@@ -202,6 +200,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           child: Text('Up next: ${upNext.title}${upNext.artist == null ? '' : ' · ${upNext.artist}'}',
               style: t.bodySmall, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
+      if (layout.showOutputInfo && cur.trackId != null) _FeaturesLine(trackId: cur.trackId!),
       if (layout.showOutputInfo && s.sampleRate != null)
         Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -441,4 +440,25 @@ class _LyricsViewState extends State<LyricsView> {
       },
     );
   }
+}
+
+/// "128 BPM · A minor (8A) · energy 72 %" once the track has been analysed.
+class _FeaturesLine extends StatelessWidget {
+  const _FeaturesLine({required this.trackId});
+
+  final int trackId;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<core.TrackFeaturesDto?>(
+        key: ValueKey(trackId),
+        future: core.trackFeatures(trackId: trackId),
+        builder: (context, snap) {
+          final line = featuresLine(snap.data);
+          if (line == null) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(line, style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.center),
+          );
+        },
+      );
 }

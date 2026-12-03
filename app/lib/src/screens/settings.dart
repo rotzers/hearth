@@ -21,6 +21,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   core.ScanOptionsDto? _scan;
   bool _onlineLyrics = false;
   bool _lyricsInMeta = false;
+  core.RemoteInfoDto? _remote = core.remoteInfo();
+  double? _bookmarkMin;
 
   @override
   void initState() {
@@ -28,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     core.getScanOptions().then((o) => setState(() => _scan = o));
     core.getOnlineLyrics().then((v) => setState(() => _onlineLyrics = v));
     core.getLyricsInMetadata().then((v) => setState(() => _lyricsInMeta = v));
+    core.getBookmarkMinSecs().then((v) => setState(() => _bookmarkMin = v));
   }
 
   Future<void> _saveScan(core.ScanOptionsDto o, {bool rescan = true}) async {
@@ -180,6 +183,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: s.mono,
               onChanged: (v) => c.updateSettings((x) => copySettings(x, mono: v)),
             ),
+            if (_bookmarkMin != null)
+              ListTile(
+                title: Text(_bookmarkMin! >= 7200
+                    ? 'Remember position: off'
+                    : 'Remember position in tracks over ${(_bookmarkMin! / 60).round()} min'),
+                subtitle: Slider(
+                  min: 5,
+                  max: 120,
+                  divisions: 23,
+                  value: (_bookmarkMin! / 60).clamp(5.0, 120.0),
+                  onChanged: (v) => setState(() => _bookmarkMin = v >= 120 ? 7200 : v * 60),
+                  onChangeEnd: (v) => core.setBookmarkMinSecs(secs: v >= 120 ? 1e9 : v * 60),
+                ),
+              ),
             ListTile(
               title: const Text('Shuffle style'),
               trailing: DropdownButton<String>(
@@ -255,6 +272,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
               setState(() => _lyricsInMeta = v);
             },
           ),
+          _Header('Remote control', t),
+          SwitchListTile(
+            title: const Text('Control from a browser'),
+            subtitle: Text(_remote == null
+                ? 'Any phone or computer on the same Wi-Fi, with a PIN. Off until you turn it on'
+                : 'Open ${_remote!.urls.first} and enter PIN ${_remote!.pin}'),
+            value: _remote != null,
+            onChanged: (on) async {
+              try {
+                if (on) {
+                  final info = await core.startRemote(port: 8765).catchError((_) => core.startRemote(port: 0));
+                  setState(() => _remote = info);
+                } else {
+                  await core.stopRemote();
+                  setState(() => _remote = null);
+                }
+              } catch (e) {
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+              }
+            },
+          ),
+          if (_remote != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SelectableText(_remote!.urls.join('\n'), style: t.bodyLarge),
+                const SizedBox(height: 4),
+                Text('PIN ${_remote!.pin}', style: t.headlineSmall),
+                const SizedBox(height: 4),
+                Text('Plain HTTP on your network: others on the same Wi-Fi could see what is playing. '
+                    'Turning it off and on makes a new PIN and signs out every browser.', style: t.bodySmall),
+              ]),
+            ),
           _Header('Appearance', t),
           ListTile(
             title: const Text('Theme'),

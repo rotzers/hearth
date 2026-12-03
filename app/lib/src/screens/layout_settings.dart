@@ -53,6 +53,12 @@ class LayoutSettingsScreen extends StatelessWidget {
             child: Text('Drag to reorder; untick to hide. Settings always stays at the end.'),
           ),
           sections(l.homeTabs, minVisible: 1),
+          SwitchListTile(
+            title: const Text('Classical mode'),
+            subtitle: const Text('A Works tab that groups movements by composer and recording'),
+            value: l.classical,
+            onChanged: l.setClassical,
+          ),
           header('Library tabs'),
           sections(l.libraryTabs, minVisible: 1),
           header('Now playing'),

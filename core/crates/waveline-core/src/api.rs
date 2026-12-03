@@ -858,6 +858,11 @@ impl Core {
         self.library.lock().set_json(KEY_BOOKMARK_MIN, &secs.max(0.0))
     }
 
+    /// Tracks at least this long resume where they were left (audiobooks, podcasts, mixes).
+    pub fn bookmark_min_secs(&self) -> f64 {
+        bookmark_min(&self.library.lock())
+    }
+
     pub fn play_tracks(&self, ids: &[i64], start: usize) -> Result<()> {
         let items = {
             let lib = self.library.lock();

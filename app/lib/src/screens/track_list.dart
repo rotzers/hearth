@@ -59,15 +59,31 @@ class TrackListScreen extends StatelessWidget {
 }
 
 class DuplicatesScreen extends StatelessWidget {
-  const DuplicatesScreen({super.key});
+  const DuplicatesScreen({super.key, this.bySound = false});
+
+  /// Same recording found by audio fingerprint (needs sound analysis) instead of by tags.
+  final bool bySound;
+
+  /// Best copy first: lossless, then bit depth, sample rate, bitrate.
+  static List<core.TrackDto> _bestFirst(List<core.TrackDto> g) {
+    const lossless = {'flac', 'alac', 'wav', 'aiff', 'pcm', 'wavpack', 'ape'};
+    int score(core.TrackDto t) =>
+        (lossless.contains(t.codec.toLowerCase()) ? 1 << 40 : 0) +
+        ((t.bitDepth ?? 0) << 32) +
+        ((t.sampleRate ?? 0) << 8) +
+        (t.bitrateKbps ?? 0);
+    return [...g]..sort((a, b) => score(b).compareTo(score(a)));
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = AppScope.of(context).controller;
     return Scaffold(
-      appBar: AppBar(title: const Text('Duplicates')),
+      appBar: AppBar(title: Text(bySound ? 'Same recording, different files' : 'Duplicates')),
       body: LibraryFutureBuilder<List<List<core.TrackDto>>>(
-        load: core.duplicates,
+        load: bySound
+            ? () async => [for (final g in await core.acousticDuplicates()) _bestFirst(g)]
+            : core.duplicates,
         builder: (context, groups) {
           if (groups.isEmpty) return const Center(child: Text('No duplicates found'));
           return ListView(children: [

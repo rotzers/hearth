@@ -6,6 +6,7 @@ import '../rust/api/waveline.dart' as core;
 import '../widgets/common.dart';
 import 'album.dart';
 import 'track_list.dart';
+import 'works.dart';
 
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key});
@@ -15,6 +16,7 @@ class LibraryScreen extends StatelessWidget {
         'albums' => const AlbumsGrid(),
         'artists' => const _Artists(),
         'genres' => const _Genres(),
+        'works' => const WorksView(),
         _ => const FolderBrowser(),
       };
 

@@ -81,8 +81,9 @@ class PlayerController extends ChangeNotifier {
       case 'scan_progress':
         scanMessage.value = 'Scanning… ${e.done}/${e.total}';
       case 'job_progress':
-        final label = const {'loudness': 'Measuring loudness', 'quality': 'Checking quality', 'verify': 'Verifying files'}[e.message] ?? 'Working';
+        final label = const {'loudness': 'Measuring loudness', 'quality': 'Checking quality', 'verify': 'Verifying files', 'sonic': 'Analysing sound'}[e.message] ?? 'Working';
         scanMessage.value = e.done >= e.total ? null : '$label… ${e.done}/${e.total}';
+        if (e.message == 'sonic' && e.done >= e.total) libraryVersion.value++;
       case 'scan_finished':
         scanMessage.value = null;
         libraryVersion.value++;

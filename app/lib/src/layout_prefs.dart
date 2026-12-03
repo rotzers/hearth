@@ -32,7 +32,10 @@ class Section {
 /// User-arranged layout: what is where, and what is shown. Persisted in shared preferences.
 class LayoutPrefs extends ChangeNotifier {
   static const homeIds = ['library', 'search', 'playlists'];
-  static const libraryIds = ['mixes', 'albums', 'artists', 'genres', 'folders'];
+  static const libraryIds = ['mixes', 'albums', 'artists', 'genres', 'folders', 'works'];
+
+  /// Classical works are opt-in ("classical mode"); everything else starts visible.
+  static bool defaultVisible(String id) => id != 'works';
 
   static const labels = {
     'library': 'Library',
@@ -43,11 +46,12 @@ class LayoutPrefs extends ChangeNotifier {
     'artists': 'Artists',
     'genres': 'Genres',
     'folders': 'Folders',
+    'works': 'Works',
   };
 
   /// Bottom bar / side rail. Settings is always last and can't be hidden.
   List<Section> homeTabs = [for (final id in homeIds) Section(id, true)];
-  List<Section> libraryTabs = [for (final id in libraryIds) Section(id, true)];
+  List<Section> libraryTabs = [for (final id in libraryIds) Section(id, defaultVisible(id))];
 
   NowPlayingStyle nowPlaying = NowPlayingStyle.cover;
   CoverShape coverShape = CoverShape.rounded;
@@ -91,7 +95,7 @@ class LayoutPrefs extends ChangeNotifier {
       if (ids.contains(sec.id) && !out.any((o) => o.id == sec.id)) out.add(sec);
     }
     for (final id in ids) {
-      if (!out.any((o) => o.id == id)) out.add(Section(id, true));
+      if (!out.any((o) => o.id == id)) out.add(Section(id, defaultVisible(id)));
     }
     return out;
   }
@@ -129,6 +133,16 @@ class LayoutPrefs extends ChangeNotifier {
     await p.setDouble('layout_scale', scale);
   }
 
+  /// Classical mode: the Works tab, right after Albums.
+  bool get classical => libraryTabs.any((t) => t.id == 'works' && t.visible);
+
+  void setClassical(bool on) => update(() {
+        final i = libraryTabs.indexWhere((t) => t.id == 'works');
+        final works = libraryTabs.removeAt(i).withVisible(on);
+        final albums = libraryTabs.indexWhere((t) => t.id == 'albums');
+        libraryTabs.insert(on ? albums + 1 : libraryTabs.length, works);
+      });
+
   /// Change anything, then save and redraw: `prefs.update(() => prefs.scale = 1.1)`.
   void update(VoidCallback change) {
     change();
@@ -148,7 +162,7 @@ class LayoutPrefs extends ChangeNotifier {
 
   void reset() => update(() {
         homeTabs = [for (final id in homeIds) Section(id, true)];
-        libraryTabs = [for (final id in libraryIds) Section(id, true)];
+        libraryTabs = [for (final id in libraryIds) Section(id, defaultVisible(id))];
         nowPlaying = NowPlayingStyle.cover;
         coverShape = CoverShape.rounded;
         tintedBackground = true;

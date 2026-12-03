@@ -107,6 +107,12 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
     'added': 'Added (days)',
     'duration_secs': 'Duration (s)',
     'codec': 'Format',
+    'bpm': 'Tempo (BPM)',
+    'key': 'Key (e.g. Am, F#, 8A)',
+    'energy': 'Energy (0–100)',
+    'composer': 'Composer',
+    'work': 'Work',
+    'conductor': 'Conductor',
   };
   static const _ops = {
     'is': 'is',
@@ -117,6 +123,7 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
     'less_than': 'less than',
     'in_last_days': 'within the last',
     'not_in_last_days': 'not within the last',
+    'compatible_with': 'mixes well with (key)',
   };
 
   @override
@@ -196,7 +203,8 @@ class _SmartPlaylistDialogState extends State<_SmartPlaylistDialog> {
                   {
                     'field': c.field,
                     'op': c.op,
-                    'value': num.tryParse(c.value.text.trim()) ?? c.value.text.trim(),
+                    // Keys stay text ("8" alone would be read as a key number, not Camelot).
+                    'value': c.field == 'key' ? c.value.text.trim() : num.tryParse(c.value.text.trim()) ?? c.value.text.trim(),
                   },
               ],
               'limit': _limit,
