@@ -33,6 +33,7 @@ lofty.workspace = true
 rusqlite.workspace = true
 walkdir.workspace = true
 hound.workspace = true
+rustfft.workspace = true
 signalsmith-stretch = { workspace = true, optional = true }
 
 [dev-dependencies]

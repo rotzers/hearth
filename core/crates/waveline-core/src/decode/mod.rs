@@ -95,6 +95,7 @@ pub struct Decoder {
     seek_discard: u64,
     time_base_rate: Option<(u32, u32)>,
     finished: bool,
+    bad_packets: u32,
 }
 
 impl std::fmt::Debug for Decoder {
@@ -181,6 +182,7 @@ impl Decoder {
             seek_discard: 0,
             time_base_rate,
             finished: false,
+            bad_packets: 0,
         })
     }
 
@@ -199,6 +201,11 @@ impl Decoder {
     /// Playback position in frames from the start of the track.
     pub fn position_frames(&self) -> u64 {
         self.position
+    }
+
+    /// Packets that failed to decode and were skipped (corruption).
+    pub fn bad_packets(&self) -> u32 {
+        self.bad_packets
     }
 
     pub fn is_finished(&self) -> bool {
@@ -256,6 +263,7 @@ impl Decoder {
                 Ok(b) => b,
                 // Corrupt packet: skip it, like every mainstream player does.
                 Err(SymError::DecodeError(e)) => {
+                    self.bad_packets += 1;
                     log::warn!("{}: skipping bad packet: {e}", self.path.display());
                     continue;
                 }

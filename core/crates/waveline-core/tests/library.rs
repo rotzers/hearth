@@ -291,3 +291,24 @@ fn rules_mixes_duplicates_playlists_and_backup() {
     assert_eq!(lib2.playlist_tracks(sid).unwrap().len(), 3);
     assert!(lib2.playlist_tracks(sid).unwrap()[0].path.starts_with(&moved));
 }
+
+#[test]
+fn health_report_finds_problems() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let f = fixture("health");
+    let mut lib = Library::open(f.dir.join("lib.db")).unwrap();
+    scan(&mut lib, &options(&f), |_| {}).unwrap();
+    // Give one album folder art so it isn't reported.
+    std::fs::write(f.music.join("Misc/cover.jpg"), b"\xFF\xD8\xFF").unwrap();
+    let r = lib.health_report().unwrap();
+    let missing_art: Vec<&str> = r.albums_missing_artwork.iter().map(|a| a.title.as_str()).collect();
+    assert!(missing_art.contains(&"Discovery"), "{missing_art:?}");
+    assert!(!missing_art.contains(&"Random Access Memories"), "folder art counts: {missing_art:?}");
+    let untagged: Vec<&str> = r.tracks_missing_tags.iter().map(|t| t.title.as_str()).collect();
+    assert!(untagged.contains(&"So What") && untagged.contains(&"Back in Black"), "{untagged:?}");
+    assert!(!untagged.contains(&"Intro"));
+    assert_eq!(r.tracks_without_replaygain, 7);
+    assert_eq!(r.duplicate_groups, 1);
+}

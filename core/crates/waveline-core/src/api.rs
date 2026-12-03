@@ -41,6 +41,22 @@ pub enum CoreEvent {
     ScanProgress { phase: String, done: u32, total: u32 },
     ScanFinished { report: ScanReport },
     PlayRecorded { track_id: i64, completed: bool },
+    /// Progress of a background library job ("loudness", "quality", "verify").
+    JobProgress { job: String, done: u32, total: u32 },
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct LoudnessReport {
+    pub tracks_scanned: u32,
+    pub tags_written: u32,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// A track flagged by a library check.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Finding {
+    pub track: Track,
+    pub detail: String,
 }
 
 /// Where EQ presets apply automatically. Values are preset names (built-in or user).
@@ -372,6 +388,114 @@ impl Core {
     pub fn backup_to(&self, dest: &Path) -> Result<()> {
         self.save_queue();
         backup::create(&self.library.lock(), dest)
+    }
+
+    // ----- library jobs ------------------------------------------------------------------------
+
+    fn job_progress(&self, job: &str, done: usize, total: usize) {
+        let _ = self.events_tx.send(CoreEvent::JobProgress { job: job.into(), done: done as u32, total: total as u32 });
+    }
+
+    /// Measure loudness (EBU R128 → ReplayGain 2.0) album by album. `only_missing` skips albums
+    /// whose tracks all have values. `write_tags` also saves the values into the files.
+    pub fn scan_loudness(&self, only_missing: bool, write_tags: bool) -> Result<LoudnessReport> {
+        let rows = self.library.lock().loudness_candidates()?;
+        // Group by album; tracks without an album are scanned on their own.
+        let mut groups: Vec<Vec<(i64, PathBuf, bool)>> = Vec::new();
+        let mut album_index: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+        for (id, path, album, has) in rows {
+            match album {
+                Some(a) => {
+                    let g = *album_index.entry(a).or_insert_with(|| {
+                        groups.push(Vec::new());
+                        groups.len() - 1
+                    });
+                    groups[g].push((id, path, has));
+                }
+                None => groups.push(vec![(id, path, has)]),
+            }
+        }
+        if only_missing {
+            groups.retain(|g| g.iter().any(|(_, _, has)| !has));
+        }
+        let total: usize = groups.iter().map(|g| g.len()).sum();
+        let mut report = LoudnessReport::default();
+        let mut done = 0;
+        self.job_progress("loudness", 0, total);
+        for g in groups {
+            let paths: Vec<&Path> = g.iter().map(|(_, p, _)| p.as_path()).collect();
+            match crate::dsp::loudness::scan_album(&paths) {
+                Ok(infos) => {
+                    let lib = self.library.lock();
+                    for ((id, path, _), rg) in g.iter().zip(&infos) {
+                        lib.set_replay_gain(*id, rg)?;
+                        report.tracks_scanned += 1;
+                        if write_tags {
+                            let edit = TagEdit::default()
+                                .set(library::TagField::ReplayGainTrackGain, format!("{:+.2} dB", rg.track_gain_db.unwrap_or(0.0)))
+                                .set(library::TagField::ReplayGainTrackPeak, format!("{:.6}", rg.track_peak.unwrap_or(0.0)))
+                                .set(library::TagField::ReplayGainAlbumGain, format!("{:+.2} dB", rg.album_gain_db.unwrap_or(0.0)))
+                                .set(library::TagField::ReplayGainAlbumPeak, format!("{:.6}", rg.album_peak.unwrap_or(0.0)));
+                            match library::tags::write(path, &edit) {
+                                Ok(()) => {
+                                    report.tags_written += 1;
+                                    let _ = lib.touch_file(*id, path);
+                                }
+                                Err(e) => report.failed.push((path.clone(), e.to_string())),
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    for (_, path, _) in &g {
+                        report.failed.push((path.clone(), e.to_string()));
+                    }
+                }
+            }
+            done += g.len();
+            self.job_progress("loudness", done, total);
+        }
+        Ok(report)
+    }
+
+    /// Lossless files whose spectrum looks like a lossy transcode.
+    pub fn find_fake_lossless(&self) -> Result<Vec<Finding>> {
+        let tracks = self.with_library(|l| l.track_query(&format!("{} ORDER BY t.path", library::db::TRACK_SELECT_PUB), []))?;
+        let lossless: Vec<Track> = tracks.into_iter().filter(|t| t.bit_depth.is_some()).collect();
+        let total = lossless.len();
+        let mut out = Vec::new();
+        for (i, t) in lossless.into_iter().enumerate() {
+            if let Ok(r) = crate::analysis::spectrum(&t.path) {
+                if r.suspect_transcode {
+                    out.push(Finding {
+                        detail: format!("Spectrum stops at {:.1} kHz with a {:.0} dB cliff", r.cutoff_hz / 1000.0, r.cliff_db),
+                        track: t,
+                    });
+                }
+            }
+            self.job_progress("quality", i + 1, total);
+        }
+        Ok(out)
+    }
+
+    /// Fully decode every file and list the ones that are damaged or unreadable.
+    pub fn verify_library(&self) -> Result<Vec<Finding>> {
+        let tracks = self.with_library(|l| l.track_query(&format!("{} ORDER BY t.path", library::db::TRACK_SELECT_PUB), []))?;
+        let total = tracks.len();
+        let mut out = Vec::new();
+        for (i, t) in tracks.into_iter().enumerate() {
+            let c = crate::analysis::verify(&t.path);
+            if !c.ok {
+                let detail = c.error.clone().unwrap_or_else(|| format!("{} damaged packets skipped", c.bad_packets));
+                out.push(Finding { track: t, detail });
+            }
+            self.job_progress("verify", i + 1, total);
+        }
+        Ok(out)
+    }
+
+    pub fn health_report(&self) -> Result<library::db::HealthReport> {
+        self.with_library(|l| l.health_report())
     }
 
     // ----- EQ presets -------------------------------------------------------------------------

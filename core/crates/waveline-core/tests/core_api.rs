@@ -181,3 +181,40 @@ fn replacing_the_queue_credits_the_right_track() {
     drop(core);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn library_loudness_scan_writes_values_and_tags() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("waveline-core-rg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let music = dir.join("music");
+    tone(&music.join("a.flac"), "One", 1);
+    tone(&music.join("b.flac"), "Two", 2);
+    let core = Core::open_with(
+        dir.join("data"),
+        Some(Backend::Null { format: AudioFormat { sample_rate: 44_100, channels: 2 }, realtime: false }),
+    )
+    .unwrap();
+    let mut opts = ScanOptions::new(vec![music.clone()]);
+    opts.min_duration_secs = 0.0;
+    core.set_scan_options(&opts).unwrap();
+    core.scan().unwrap();
+
+    let report = core.scan_loudness(true, true).unwrap();
+    assert_eq!((report.tracks_scanned, report.tags_written), (2, 2), "{report:?}");
+    let t = core.with_library(|l| l.track_by_path(&music.join("a.flac"))).unwrap().unwrap();
+    let gain = t.replay_gain.track_gain_db.expect("gain stored");
+    // A 0.125-amplitude sine is about −21 LUFS → roughly +3 dB to reach −18 LUFS.
+    assert!((0.0..6.0).contains(&gain), "gain {gain}");
+    assert_eq!(t.replay_gain.album_gain_db.is_some(), true);
+    // Written into the file too.
+    let tags = waveline_core::library::tags::read(&music.join("a.flac"), &Default::default()).unwrap();
+    assert!((tags.replay_gain.track_gain_db.unwrap() - gain).abs() < 0.01);
+    // Nothing left to do, and a rescan sees no changed files.
+    assert_eq!(core.scan_loudness(true, false).unwrap().tracks_scanned, 0);
+    assert_eq!(core.scan().unwrap().updated, 0);
+    drop(core);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -256,6 +256,19 @@ pub struct Playlist {
     pub track_count: u32,
 }
 
+/// Problems worth fixing in a library, for the health report screen.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct HealthReport {
+    pub albums_missing_artwork: Vec<Album>,
+    /// No artist, no album, or a title that's just the file name.
+    pub tracks_missing_tags: Vec<Track>,
+    pub albums_missing_track_numbers: Vec<Album>,
+    /// Albums whose tracks differ in sample rate or bit depth (often a mixed-source rip).
+    pub albums_mixed_formats: Vec<(Album, Vec<String>)>,
+    pub tracks_without_replaygain: u32,
+    pub duplicate_groups: u32,
+}
+
 /// What the scanner already knows about a file.
 #[derive(Debug, Clone, Copy)]
 pub struct KnownFile {
@@ -269,6 +282,9 @@ pub struct Library {
     pub(crate) conn: Connection,
     articles: Vec<String>,
 }
+
+/// Column list for queries returning [`Track`] (used with [`Library::track_query`]).
+pub const TRACK_SELECT_PUB: &str = TRACK_SELECT;
 
 pub(crate) const TRACK_SELECT: &str = "
     SELECT t.id, t.path, t.title, t.album_id, al.title, al.album_artist, t.track_no, t.disc_no, t.year,
@@ -730,7 +746,7 @@ impl Library {
         Ok((folders, tracks))
     }
 
-    pub(crate) fn track_query<P: rusqlite::Params>(&self, sql: &str, p: P) -> Result<Vec<Track>> {
+    pub fn track_query<P: rusqlite::Params>(&self, sql: &str, p: P) -> Result<Vec<Track>> {
         let mut stmt = self.conn.prepare(sql)?;
         let rows = stmt.query_map(p, row_to_track)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -767,6 +783,79 @@ impl Library {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(SearchResults { tracks, albums, artists })
+    }
+
+    /// Store measured loudness for a track.
+    pub fn set_replay_gain(&self, track_id: i64, rg: &ReplayGainInfo) -> Result<()> {
+        self.conn.execute(
+            "UPDATE tracks SET rg_track_gain = ?2, rg_track_peak = ?3, rg_album_gain = ?4, rg_album_peak = ?5 WHERE id = ?1",
+            params![track_id, rg.track_gain_db, rg.track_peak, rg.album_gain_db, rg.album_peak],
+        )?;
+        Ok(())
+    }
+
+    /// Refresh stored size/mtime after the app itself rewrote a file's tags.
+    pub fn touch_file(&self, track_id: i64, path: &Path) -> Result<()> {
+        let meta = std::fs::metadata(path)?;
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.conn.execute("UPDATE tracks SET size = ?2, mtime = ?3 WHERE id = ?1", params![track_id, meta.len() as i64, mtime])?;
+        Ok(())
+    }
+
+    /// (track id, path, album id, has ReplayGain) for every track.
+    pub fn loudness_candidates(&self) -> Result<Vec<(i64, PathBuf, Option<i64>, bool)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, path, album_id, rg_track_gain IS NOT NULL FROM tracks ORDER BY album_id, disc_no, track_no")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?), r.get(2)?, r.get(3)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn health_report(&self) -> Result<HealthReport> {
+        let albums = self.albums(AlbumSort::Artist)?;
+        let mut report = HealthReport::default();
+        let has_folder_art = |dir: &Path| {
+            ["cover", "folder", "front", "album", "Cover", "Folder", "Front", "AlbumArt"]
+                .iter()
+                .any(|n| ["jpg", "jpeg", "png", "webp"].iter().any(|e| dir.join(format!("{n}.{e}")).exists()))
+        };
+        for a in &albums {
+            if a.artwork_track_id.is_none() && !a.folder.as_deref().map(has_folder_art).unwrap_or(false) {
+                report.albums_missing_artwork.push(a.clone());
+            }
+            let tracks = self.album_tracks(a.id)?;
+            if tracks.len() > 1 && tracks.iter().any(|t| t.track_number.is_none()) {
+                report.albums_missing_track_numbers.push(a.clone());
+            }
+            let mut formats: Vec<String> = tracks
+                .iter()
+                .map(|t| match (t.sample_rate, t.bit_depth) {
+                    (Some(r), Some(b)) => format!("{:.1} kHz / {b}-bit", r as f64 / 1000.0),
+                    (Some(r), None) => format!("{:.1} kHz", r as f64 / 1000.0),
+                    _ => "unknown".into(),
+                })
+                .collect();
+            formats.sort();
+            formats.dedup();
+            if formats.len() > 1 {
+                report.albums_mixed_formats.push((a.clone(), formats));
+            }
+        }
+        for t in self.track_query(&format!("{TRACK_SELECT} ORDER BY t.path"), [])? {
+            let stem = t.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if t.artists.is_empty() || t.album.is_none() || t.title == stem {
+                report.tracks_missing_tags.push(t);
+            }
+        }
+        report.tracks_without_replaygain =
+            self.conn.query_row("SELECT count(*) FROM tracks WHERE rg_track_gain IS NULL", [], |r| r.get(0))?;
+        report.duplicate_groups = self.find_duplicates()?.len() as u32;
+        Ok(report)
     }
 
     // ----- user data --------------------------------------------------------------------------

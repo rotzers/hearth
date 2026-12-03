@@ -3,6 +3,7 @@
 //! The Flutter app talks to this crate through [`api`]; the CLI in `waveline-cli` uses the same
 //! modules directly.
 
+pub mod analysis;
 pub mod api;
 pub mod decode;
 pub mod dsp;
