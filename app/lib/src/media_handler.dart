@@ -18,30 +18,10 @@ class WavelineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandl
 
   // "Lyrics on car and lock-screen displays": the current synced line replaces the title and
   // "Title — Artist" moves into the artist field, so car head units and watches show it.
-  core.LyricsDto? _lyrics;
-  int? _lyricsFor;
-  int _lastLine = -2;
+  String? _lastLine;
+  Uri? _lastArt;
   bool _lyricsInMeta = false;
   DateTime _flagChecked = DateTime(0);
-
-  Future<void> _loadLyrics(int trackId) async {
-    _lyricsFor = trackId;
-    _lyrics = null;
-    try {
-      final l = await core.lyrics(trackId: trackId);
-      if (_lyricsFor == trackId) _lyrics = (l != null && l.synced) ? l : null;
-    } catch (_) {}
-  }
-
-  int _lineAt(double secs) {
-    final lines = _lyrics?.lines ?? const <core.LyricLineDto>[];
-    var i = -1;
-    for (final (j, l) in lines.indexed) {
-      if (l.timeSecs > secs) break;
-      i = j;
-    }
-    return i;
-  }
 
   void _sync() {
     final s = _controller.status;
@@ -51,25 +31,20 @@ class WavelineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandl
       core.getLyricsInMetadata().then((v) => _lyricsInMeta = v).ignore();
     }
     final changed = cur != null && cur.trackId != _lastTrackId;
-    if (changed) {
-      _lastTrackId = cur.trackId;
-      _lastLine = -2;
-      if (_lyricsInMeta && cur.trackId != null) _loadLyrics(cur.trackId!);
-    }
-    final line = (_lyricsInMeta && cur != null && _lyrics != null && _lyricsFor == cur.trackId) ? _lineAt(s.positionSecs) : -1;
-    if (cur != null && (changed || line != _lastLine)) {
+    if (changed) _lastTrackId = cur.trackId;
+    final line = _lyricsInMeta ? _controller.lyricLineText : null;
+    final art = _controller.artworkUri;
+    if (cur != null && (changed || line != _lastLine || art != _lastArt)) {
       _lastLine = line;
-      final text = line >= 0 ? _lyrics!.lines[line].text.trim() : '';
-      final showLine = text.isNotEmpty;
+      _lastArt = art;
       mediaItem.add(MediaItem(
         id: cur.trackId?.toString() ?? cur.path,
-        title: showLine ? text : cur.title,
-        artist: showLine ? '${cur.title} — ${cur.artist ?? ''}' : cur.artist,
+        title: line ?? cur.title,
+        artist: line != null ? '${cur.title} — ${cur.artist ?? ''}' : cur.artist,
         album: cur.album,
+        artUri: art,
         duration: s.durationSecs == null ? null : Duration(milliseconds: (s.durationSecs! * 1000).round()),
       ));
-    } else if (_lyricsInMeta && cur?.trackId != null && _lyricsFor != cur!.trackId) {
-      _loadLyrics(cur.trackId!);
     }
     final second = s.positionSecs.floor();
     if (s.state == _lastState && second == _lastSecond) return;

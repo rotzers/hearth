@@ -23,6 +23,12 @@ fn core() -> anyhow::Result<&'static Core> {
     CORE.get().ok_or_else(|| anyhow::anyhow!("call open() first"))
 }
 
+/// For native callers outside Dart (home-screen widget intents).
+#[frb(ignore)]
+pub(crate) fn running_core() -> Option<&'static Core> {
+    CORE.get()
+}
+
 #[frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();

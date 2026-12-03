@@ -25,7 +25,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => LyricsEditorScreen(trackId: id, title: cur.title, durationSecs: duration),
     ));
-    if (saved == true) setState(() => _lyricsVersion++);
+    if (saved == true) {
+      await AppScope.of(context).controller.reloadLyrics();
+      setState(() => _lyricsVersion++);
+    }
   }
 
   @override

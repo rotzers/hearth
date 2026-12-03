@@ -3,15 +3,20 @@
 
 Android: foreground media service, media buttons, Android Auto, storage permissions,
          minSdk 26 (AAudio), Rust init hook.
-iOS:     background audio, Files-app sharing so users can copy music into the app.
+         Now-playing home-screen widget (app/native/android).
+iOS:     background audio, Files-app sharing so users can copy music into the app; stages the
+         WidgetKit extension sources (app/native/ios). Adding the extension target is a
+         one-time step in Xcode: see docs/WIDGETS.md.
 macOS:   user-selected folder access, network (opt-in lyrics), audio output.
 """
 
 import pathlib
 import re
+import shutil
 import sys
 
 APP = pathlib.Path(__file__).resolve().parent.parent / "app"
+NATIVE = APP / "native"
 PACKAGE = "dev.waveline.waveline"
 
 
@@ -69,6 +74,19 @@ def android() -> None:
             android:resource="@xml/automotive_app_desc"/>
 """
             s = s.replace("</application>", block + "    </application>", 1)
+        if ".NowPlayingWidget" not in s:
+            widget = """
+        <receiver android:name=".NowPlayingWidget"
+            android:exported="true"
+            android:label="Now playing">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_now_playing_info" />
+        </receiver>
+"""
+            s = s.replace("</application>", widget + "    </application>", 1)
         return s
 
     patch(res / "AndroidManifest.xml", manifest)
@@ -117,6 +135,16 @@ object RustInit {{
 """
         )
         print(f"  wrote:   MainActivity.kt, RustInit.kt")
+        for src in (NATIVE / "android/kotlin").glob("*.kt"):
+            shutil.copyfile(src, kotlin_dir / src.name)
+            print(f"  copied:  {src.name}")
+
+    if res.exists():
+        for src in (NATIVE / "android/res").rglob("*.xml"):
+            dest = res / "res" / src.relative_to(NATIVE / "android/res")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+        print("  copied:  widget resources")
 
     def min_sdk(s: str) -> str:
         return re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 26", s)
@@ -141,6 +169,16 @@ def ios() -> None:
         return s
 
     patch(APP / "ios/Runner/Info.plist", info)
+
+    # Widget sources, ready to add to targets in Xcode (docs/WIDGETS.md).
+    ios_dir = APP / "ios"
+    if ios_dir.exists():
+        dest = ios_dir / "NowPlayingWidget"
+        dest.mkdir(exist_ok=True)
+        for src in (NATIVE / "ios/NowPlayingWidget").glob("*.swift"):
+            shutil.copyfile(src, dest / src.name)
+        shutil.copyfile(NATIVE / "ios/TransportIntent.swift", dest / "TransportIntent.swift")
+        print("  copied:  ios/NowPlayingWidget/*.swift (add the target in Xcode, see docs/WIDGETS.md)")
 
 
 def macos() -> None:

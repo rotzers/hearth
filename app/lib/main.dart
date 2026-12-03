@@ -11,6 +11,7 @@ import 'src/media_handler.dart';
 import 'src/rust/api/waveline.dart' as core;
 import 'src/rust/frb_generated.dart';
 import 'src/theme.dart';
+import 'src/widget_publisher.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -48,6 +49,9 @@ Future<void> main() async {
       ),
     );
   }
+
+  // Home-screen widgets (Android, iOS).
+  await WidgetPublisher(controller).start();
 
   final theme = ThemeController();
   await theme.load();

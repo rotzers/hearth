@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'rust/api/waveline.dart' as core;
 
@@ -15,6 +16,16 @@ class PlayerController extends ChangeNotifier {
   core.SettingsDto? settings;
   Uint8List? artwork;
   int? _artworkTrackId;
+
+  /// The current artwork as a file, for the lock screen / notification (audio_service wants a
+  /// URI). Alternates between two names so the system notices the change.
+  Uri? artworkUri;
+  int _artworkFlip = 0;
+
+  /// Lyrics of the current track (null while loading or when there are none). Shared by the
+  /// lock screen, home-screen widgets and floating lyrics.
+  core.LyricsDto? lyrics;
+  int? _lyricsTrackId;
 
   /// Bumped when the library changes so open views can reload.
   final ValueNotifier<int> libraryVersion = ValueNotifier(0);
@@ -35,6 +46,7 @@ class PlayerController extends ChangeNotifier {
     }
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _poll());
     await _refreshArtwork();
+    await _refreshLyrics();
   }
 
   bool get isPlaying => status.state == 'playing';
@@ -56,6 +68,7 @@ class PlayerController extends ChangeNotifier {
         queue = await core.queue();
         status = core.status();
         await _refreshArtwork();
+        await _refreshLyrics();
       case 'state_changed':
       case 'queue_ended':
         status = core.status();
@@ -85,7 +98,60 @@ class PlayerController extends ChangeNotifier {
     if (id == _artworkTrackId) return;
     _artworkTrackId = id;
     artwork = id == null ? null : await core.artwork(trackId: id);
+    artworkUri = null;
+    final bytes = artwork;
+    if (bytes != null && bytes.isNotEmpty) {
+      try {
+        final dir = await getTemporaryDirectory();
+        _artworkFlip ^= 1;
+        final f = File('${dir.path}/now_playing_$_artworkFlip.img');
+        await f.writeAsBytes(bytes, flush: true);
+        if (_artworkTrackId == id) artworkUri = f.uri;
+      } catch (_) {}
+    }
     notifyListeners();
+  }
+
+  Future<void> _refreshLyrics({bool force = false}) async {
+    final id = status.trackId;
+    if (id == _lyricsTrackId && !force) return;
+    _lyricsTrackId = id;
+    lyrics = null;
+    if (id == null) return;
+    try {
+      final l = await core.lyrics(trackId: id);
+      if (_lyricsTrackId == id) lyrics = l;
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// After the lyrics editor saved.
+  Future<void> reloadLyrics() => _refreshLyrics(force: true);
+
+  /// Index of the synced line being sung now, or -1.
+  int get lyricLine {
+    final l = lyrics;
+    if (l == null || !l.synced || _lyricsTrackId != status.trackId) return -1;
+    final pos = status.positionSecs;
+    var lo = 0, hi = l.lines.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (l.lines[mid].timeSecs <= pos) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo - 1;
+  }
+
+  /// Text of the current synced line, or null (no synced lyrics, before the first line, or an
+  /// instrumental gap).
+  String? get lyricLineText {
+    final i = lyricLine;
+    if (i < 0) return null;
+    final t = lyrics!.lines[i].text.trim();
+    return t.isEmpty ? null : t;
   }
 
   Future<void> refreshQueue() async {
