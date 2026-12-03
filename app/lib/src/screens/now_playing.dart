@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../controller.dart';
+import '../floating_lyrics.dart';
+import '../layout_prefs.dart';
+import '../mini_lyrics.dart';
 import '../rust/api/waveline.dart' as core;
 import '../widgets/common.dart';
-import '../floating_lyrics.dart';
-import '../mini_lyrics.dart';
 import 'equalizer.dart';
 import 'lyrics_editor.dart';
 
@@ -17,7 +18,8 @@ class NowPlayingScreen extends StatefulWidget {
 }
 
 class _NowPlayingScreenState extends State<NowPlayingScreen> {
-  bool _showLyrics = false;
+  /// Null until toggled: then the layout's default applies (lyrics style shows lyrics).
+  bool? _lyricsToggle;
   double? _dragging;
   int _lyricsVersion = 0;
 
@@ -35,14 +37,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = AppScope.of(context).controller;
+    final scope = AppScope.of(context);
+    final c = scope.controller;
+    final layout = scope.layout;
     return ListenableBuilder(
-      listenable: c,
+      listenable: Listenable.merge([c, layout]),
       builder: (context, _) {
+        final showLyrics = _lyricsToggle ?? layout.nowPlaying == NowPlayingStyle.lyrics;
         final cur = c.current;
         final s = c.status;
         final settings = c.settings;
-        final t = Theme.of(context).textTheme;
         final duration = s.durationSecs ?? 0;
         final pos = _dragging ?? s.positionSecs;
         return Scaffold(
@@ -51,10 +55,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             actions: [
               IconButton(
                 tooltip: 'Lyrics',
-                isSelected: _showLyrics,
+                isSelected: showLyrics,
                 icon: const Icon(Icons.lyrics_outlined),
                 selectedIcon: const Icon(Icons.lyrics),
-                onPressed: () => setState(() => _showLyrics = !_showLyrics),
+                onPressed: () => setState(() => _lyricsToggle = !showLyrics),
               ),
               if (MiniLyricsMode.supported)
                 IconButton(
@@ -83,7 +87,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     );
                   },
                 ),
-              if (_showLyrics && cur?.trackId != null)
+              if (showLyrics && cur?.trackId != null)
                 IconButton(
                   tooltip: 'Edit lyrics',
                   icon: const Icon(Icons.edit_note),
@@ -104,88 +108,163 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           ),
           body: cur == null
               ? const Center(child: Text('Nothing playing'))
-              : LayoutBuilder(builder: (context, box) {
-                  final side = box.maxWidth > box.maxHeight * 1.2;
-                  final art = Center(
-                    child: AspectRatio(
-                      aspectRatio: 1,
-                      child: _showLyrics && s.trackId != null
-                          ? LyricsView(
-                              key: ValueKey(_lyricsVersion),
-                              trackId: s.trackId!,
-                              position: s.positionSecs,
-                              onSeek: c.seek,
-                            )
-                          : Artwork(trackId: cur.trackId, bytes: c.artwork, radius: 16),
-                    ),
-                  );
-                  final controls = Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Text(cur.title, style: t.headlineSmall, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
-                    const SizedBox(height: 4),
-                    Text([cur.artist, cur.album].whereType<String>().join(' — '),
-                        style: t.titleSmall, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    const SizedBox(height: 16),
-                    Slider(
-                      value: duration > 0 ? pos.clamp(0.0, duration) : 0,
-                      max: duration > 0 ? duration : 1,
-                      onChanged: duration > 0 ? (v) => setState(() => _dragging = v) : null,
-                      onChangeEnd: (v) {
-                        c.seek(v);
-                        setState(() => _dragging = null);
-                      },
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text(formatDuration(pos), style: t.bodySmall),
-                        if (s.sleepRemainingSecs != null) Text('Sleep in ${formatDuration(s.sleepRemainingSecs!)}', style: t.bodySmall),
-                        Text(formatDuration(duration), style: t.bodySmall),
-                      ]),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      IconButton(
-                        tooltip: 'Shuffle',
-                        isSelected: settings?.shuffle ?? false,
-                        icon: const Icon(Icons.shuffle),
-                        onPressed: () => c.updateSettings((x) => copySettings(x, shuffle: !x.shuffle)),
-                      ),
-                      IconButton(iconSize: 40, tooltip: 'Previous', icon: const Icon(Icons.skip_previous_rounded), onPressed: c.previous),
-                      IconButton.filled(
-                        iconSize: 48,
-                        tooltip: c.isPlaying ? 'Pause' : 'Play',
-                        icon: Icon(c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                        onPressed: c.togglePause,
-                      ),
-                      IconButton(iconSize: 40, tooltip: 'Next', icon: const Icon(Icons.skip_next_rounded), onPressed: c.next),
-                      IconButton(
-                        tooltip: 'Repeat',
-                        isSelected: (settings?.repeat ?? 'off') != 'off',
-                        icon: Icon(settings?.repeat == 'one' ? Icons.repeat_one : Icons.repeat),
-                        onPressed: () => c.updateSettings((x) => copySettings(x,
-                            repeat: switch (x.repeat) {
-                              'off' => 'all',
-                              'all' => 'one',
-                              _ => 'off',
-                            })),
-                      ),
-                    ]),
-                    if (s.sampleRate != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text('Output ${(s.sampleRate! / 1000).toStringAsFixed(1)} kHz · ${s.device ?? ''}',
-                            style: t.labelSmall, textAlign: TextAlign.center),
-                      ),
-                  ]);
-                  return Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: side
-                        ? Row(children: [Expanded(child: art), const SizedBox(width: 32), Expanded(child: controls)])
-                        : Column(children: [Expanded(child: art), const SizedBox(height: 16), controls]),
-                  );
-                }),
+              : _body(context, c, layout, cur, s, settings, pos, duration, showLyrics),
         );
       },
+    );
+  }
+
+  Widget _cover(BuildContext context, PlayerController c, LayoutPrefs layout, core.QueueEntryDto cur) =>
+      LayoutBuilder(builder: (context, box) {
+        final side = box.biggest.shortestSide;
+        return Artwork(trackId: cur.trackId, bytes: c.artwork, radius: layout.coverRadius(side.isFinite ? side : 96));
+      });
+
+  Widget _lyrics(PlayerController c, core.StatusDto s) => s.trackId == null
+      ? const SizedBox.shrink()
+      : LyricsView(key: ValueKey(_lyricsVersion), trackId: s.trackId!, position: s.positionSecs, onSeek: c.seek);
+
+  Widget _body(
+    BuildContext context,
+    PlayerController c,
+    LayoutPrefs layout,
+    core.QueueEntryDto cur,
+    core.StatusDto s,
+    core.SettingsDto? settings,
+    double pos,
+    double duration,
+    bool showLyrics,
+  ) {
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final upNext = layout.showUpNext && s.queueIndex != null && s.queueIndex! + 1 < c.queue.length
+        ? c.queue[s.queueIndex! + 1]
+        : null;
+
+    final titles = Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Text(cur.title, style: t.headlineSmall, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
+      const SizedBox(height: 4),
+      Text([cur.artist, cur.album].whereType<String>().join(' — '),
+          style: t.titleSmall, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
+    ]);
+
+    final transport = Column(mainAxisSize: MainAxisSize.min, children: [
+      Slider(
+        value: duration > 0 ? pos.clamp(0.0, duration) : 0,
+        max: duration > 0 ? duration : 1,
+        onChanged: duration > 0 ? (v) => setState(() => _dragging = v) : null,
+        onChangeEnd: (v) {
+          c.seek(v);
+          setState(() => _dragging = null);
+        },
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(formatDuration(pos), style: t.bodySmall),
+          if (s.sleepRemainingSecs != null) Text('Sleep in ${formatDuration(s.sleepRemainingSecs!)}', style: t.bodySmall),
+          Text(formatDuration(duration), style: t.bodySmall),
+        ]),
+      ),
+      const SizedBox(height: 8),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        if (layout.showShuffleRepeat)
+          IconButton(
+            tooltip: 'Shuffle',
+            isSelected: settings?.shuffle ?? false,
+            icon: const Icon(Icons.shuffle),
+            onPressed: () => c.updateSettings((x) => copySettings(x, shuffle: !x.shuffle)),
+          ),
+        IconButton(iconSize: 40, tooltip: 'Previous', icon: const Icon(Icons.skip_previous_rounded), onPressed: c.previous),
+        IconButton.filled(
+          iconSize: 48,
+          tooltip: c.isPlaying ? 'Pause' : 'Play',
+          icon: Icon(c.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded),
+          onPressed: c.togglePause,
+        ),
+        IconButton(iconSize: 40, tooltip: 'Next', icon: const Icon(Icons.skip_next_rounded), onPressed: c.next),
+        if (layout.showShuffleRepeat)
+          IconButton(
+            tooltip: 'Repeat',
+            isSelected: (settings?.repeat ?? 'off') != 'off',
+            icon: Icon(settings?.repeat == 'one' ? Icons.repeat_one : Icons.repeat),
+            onPressed: () => c.updateSettings((x) => copySettings(x,
+                repeat: switch (x.repeat) {
+                  'off' => 'all',
+                  'all' => 'one',
+                  _ => 'off',
+                })),
+          ),
+      ]),
+      if (upNext != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text('Up next: ${upNext.title}${upNext.artist == null ? '' : ' · ${upNext.artist}'}',
+              style: t.bodySmall, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      if (layout.showOutputInfo && s.sampleRate != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text('Output ${(s.sampleRate! / 1000).toStringAsFixed(1)} kHz · ${s.device ?? ''}',
+              style: t.labelSmall, textAlign: TextAlign.center),
+        ),
+    ]);
+
+    /// Small cover with the titles beside it (lyrics and queue styles).
+    Widget header(double size) => Row(children: [
+          SizedBox.square(dimension: size, child: _cover(context, c, layout, cur)),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(cur.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text([cur.artist, cur.album].whereType<String>().join(' — '),
+                  style: t.titleSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+            ]),
+          ),
+        ]);
+
+    final Widget content = switch (layout.nowPlaying) {
+      NowPlayingStyle.cover => LayoutBuilder(builder: (context, box) {
+          final side = box.maxWidth > box.maxHeight * 1.2;
+          final art = Center(
+            child: AspectRatio(aspectRatio: 1, child: showLyrics ? _lyrics(c, s) : _cover(context, c, layout, cur)),
+          );
+          final controls = Column(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+            titles,
+            const SizedBox(height: 16),
+            transport,
+          ]);
+          return side
+              ? Row(children: [Expanded(child: art), const SizedBox(width: 32), Expanded(child: controls)])
+              : Column(children: [Expanded(child: art), const SizedBox(height: 16), controls]);
+        }),
+      NowPlayingStyle.lyrics => Column(children: [
+          header(72),
+          const SizedBox(height: 16),
+          Expanded(child: showLyrics ? _lyrics(c, s) : Center(child: _cover(context, c, layout, cur))),
+          const SizedBox(height: 8),
+          transport,
+        ]),
+      NowPlayingStyle.queue => Column(children: [
+          header(96),
+          const SizedBox(height: 8),
+          transport,
+          const Divider(height: 24),
+          Expanded(child: showLyrics ? _lyrics(c, s) : QueueList(controller: c, fromCurrent: true)),
+        ]),
+    };
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: layout.tintedBackground
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [scheme.primaryContainer.withValues(alpha: 0.55), scheme.surface],
+              )
+            : null,
+      ),
+      child: Padding(padding: const EdgeInsets.all(24), child: content),
     );
   }
 
@@ -234,37 +313,57 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         initialChildSize: 0.7,
         builder: (context, scroll) => ListenableBuilder(
           listenable: c,
-          builder: (context, _) => ReorderableListView.builder(
-            scrollController: scroll,
-            itemCount: c.queue.length,
-            onReorder: (from, to) async {
-              if (to > from) to -= 1;
-              core.moveInQueue(from: from, to: to);
-              await c.refreshQueue();
-            },
-            itemBuilder: (context, i) {
-              final e = c.queue[i];
-              final playing = i == c.status.queueIndex;
-              return Dismissible(
-                key: ValueKey('${e.path}#$i'),
-                direction: DismissDirection.endToStart,
-                onDismissed: (_) async {
-                  core.removeFromQueue(queueIndex: i);
-                  await c.refreshQueue();
-                },
-                background: Container(color: Theme.of(context).colorScheme.errorContainer),
-                child: ListTile(
-                  leading: playing ? const Icon(Icons.graphic_eq) : Text('${i + 1}'),
-                  title: Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(e.artist ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-                  selected: playing,
-                  onTap: () => core.jumpTo(queueIndex: i),
-                ),
-              );
-            },
-          ),
+          builder: (context, _) => QueueList(controller: c, scroll: scroll),
         ),
       ),
+    );
+  }
+}
+
+/// The play queue: drag to reorder, swipe to remove, tap to jump.
+class QueueList extends StatelessWidget {
+  const QueueList({super.key, required this.controller, this.scroll, this.fromCurrent = false});
+
+  final PlayerController controller;
+  final ScrollController? scroll;
+
+  /// Start at the playing track (inline "up next" list) instead of the top of the queue.
+  final bool fromCurrent;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final first = fromCurrent ? (c.status.queueIndex ?? 0) : 0;
+    final count = (c.queue.length - first).clamp(0, c.queue.length);
+    return ReorderableListView.builder(
+      scrollController: scroll,
+      itemCount: count,
+      onReorder: (from, to) async {
+        if (to > from) to -= 1;
+        core.moveInQueue(from: from + first, to: to + first);
+        await c.refreshQueue();
+      },
+      itemBuilder: (context, j) {
+        final i = j + first;
+        final e = c.queue[i];
+        final playing = i == c.status.queueIndex;
+        return Dismissible(
+          key: ValueKey('${e.path}#$i'),
+          direction: DismissDirection.endToStart,
+          onDismissed: (_) async {
+            core.removeFromQueue(queueIndex: i);
+            await c.refreshQueue();
+          },
+          background: Container(color: Theme.of(context).colorScheme.errorContainer),
+          child: ListTile(
+            leading: playing ? const Icon(Icons.graphic_eq) : Text('${i + 1}'),
+            title: Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(e.artist ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+            selected: playing,
+            onTap: () => core.jumpTo(queueIndex: i),
+          ),
+        );
+      },
     );
   }
 }

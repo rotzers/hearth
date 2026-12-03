@@ -7,6 +7,7 @@ import '../floating_lyrics.dart';
 import '../rust/api/waveline.dart' as core;
 import '../theme.dart';
 import 'equalizer.dart';
+import 'layout_settings.dart';
 import 'tools.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -291,6 +292,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
               ]),
             ),
+          ListTile(
+            leading: const Icon(Icons.dashboard_customize_outlined),
+            title: const Text('Layout'),
+            subtitle: const Text('Tabs, Now Playing style, cover shape, text size'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LayoutSettingsScreen())),
+          ),
           _Header('About', t),
           ListTile(title: const Text('Waveline'), subtitle: Text('Core ${core.coreVersion()} · MPL-2.0')),
         ]);

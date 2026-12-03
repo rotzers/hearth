@@ -196,9 +196,10 @@ class MiniPlayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = AppScope.of(context).controller;
+    final scope = AppScope.of(context);
+    final c = scope.controller;
     return ListenableBuilder(
-      listenable: c,
+      listenable: Listenable.merge([c, scope.layout]),
       builder: (context, _) {
         final cur = c.current;
         if (cur == null) return const SizedBox.shrink();
@@ -209,7 +210,7 @@ class MiniPlayer extends StatelessWidget {
           child: InkWell(
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const NowPlayingScreen())),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              LinearProgressIndicator(value: progress, minHeight: 2),
+              if (scope.layout.miniPlayerProgress) LinearProgressIndicator(value: progress, minHeight: 2),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
                 child: Row(children: [

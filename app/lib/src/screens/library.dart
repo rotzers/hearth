@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
+import '../layout_prefs.dart';
 import '../rust/api/waveline.dart' as core;
 import '../widgets/common.dart';
 import 'album.dart';
@@ -9,22 +10,35 @@ import 'track_list.dart';
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({super.key});
 
+  static Widget _view(String id) => switch (id) {
+        'mixes' => const _Mixes(),
+        'albums' => const AlbumsGrid(),
+        'artists' => const _Artists(),
+        'genres' => const _Genres(),
+        _ => const FolderBrowser(),
+      };
+
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 5,
-      child: Column(children: [
-        const TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [
-          Tab(text: 'For you'),
-          Tab(text: 'Albums'),
-          Tab(text: 'Artists'),
-          Tab(text: 'Genres'),
-          Tab(text: 'Folders'),
-        ]),
-        const Expanded(
-          child: TabBarView(children: [_Mixes(), AlbumsGrid(), _Artists(), _Genres(), FolderBrowser()]),
-        ),
-      ]),
+    final layout = AppScope.of(context).layout;
+    return ListenableBuilder(
+      listenable: layout,
+      builder: (context, _) {
+        final tabs = layout.visibleLibraryTabs;
+        return DefaultTabController(
+          // A new key when the arrangement changes, so the controller matches the tab count.
+          key: ValueKey(tabs.map((t) => t.id).join(',')),
+          length: tabs.length,
+          child: Column(children: [
+            TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              tabs: [for (final t in tabs) Tab(text: LayoutPrefs.labels[t.id])],
+            ),
+            Expanded(child: TabBarView(children: [for (final t in tabs) _view(t.id)])),
+          ]),
+        );
+      },
     );
   }
 }
@@ -101,8 +115,8 @@ class _AlbumsGridState extends State<AlbumsGrid> {
             }
             return GridView.builder(
               padding: const EdgeInsets.all(12),
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 200,
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: AppScope.of(context).layout.albumTileExtent,
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
                 childAspectRatio: 0.78,
