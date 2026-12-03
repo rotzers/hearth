@@ -291,3 +291,57 @@ fn sync_through_a_shared_folder_and_over_the_lan() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn restoring_a_backup_on_another_device_keeps_sync_honest() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("waveline-restore-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let music = root.join("music");
+    song(&music.join("one.flac"), "One", 3.0, "flac");
+    let a = core_for(&root, "Old phone", &music);
+    let id = a.with_library(|l| l.track_by_path(&music.join("one.flac"))).unwrap().unwrap().id;
+    a.with_library(|l| {
+        l.record_play(id, 3.0, false, None)?;
+        l.record_play(id, 3.0, false, None)?;
+        l.set_rating(id, Some(6))
+    })
+    .unwrap();
+    let backup = root.join("backup.wlbackup");
+    a.backup_to(&backup).unwrap();
+
+    // A new device restores it (music at another path), then restarts.
+    let new_music = root.join("new-music");
+    std::fs::create_dir_all(&new_music).unwrap();
+    std::fs::copy(music.join("one.flac"), new_music.join("one.flac")).unwrap();
+    let b = core_for(&root, "New laptop", &new_music);
+    assert!(b.stage_restore(&root.join("nope.txt"), &[]).is_err(), "missing file refused");
+    std::fs::write(root.join("not-a-backup.db"), b"hello").unwrap();
+    assert!(b.stage_restore(&root.join("not-a-backup.db"), &[]).is_err(), "wrong file refused");
+    b.stage_restore(&backup, &[(music.display().to_string(), new_music.display().to_string())]).unwrap();
+    drop(b);
+    let b = waveline_core::Core::open_with(
+        root.join("New laptop-data"),
+        Some(waveline_core::engine::Backend::Null {
+            format: waveline_core::decode::AudioFormat { sample_rate: 44_100, channels: 2 },
+            realtime: false,
+        }),
+    )
+    .unwrap();
+    let t = b.with_library(|l| l.track_by_path(&new_music.join("one.flac"))).unwrap().expect("path remapped");
+    assert_eq!((t.play_count, t.rating), (2, Some(6)));
+    let a_id = a.with_library(|l| l.device_id()).unwrap();
+    let b_id = b.with_library(|l| l.device_id()).unwrap();
+    assert_ne!(a_id, b_id, "the restored copy is a new device");
+    assert!(!root.join("New laptop-data/restore-pending.db").exists());
+
+    // Syncing the two doesn't double the history in either direction.
+    let file = root.join("b.json");
+    b.export_sync_file(&file).unwrap();
+    assert_eq!(a.import_sync_file(&file).unwrap().plays_added, 0);
+    a.export_sync_file(&file).unwrap();
+    assert_eq!(b.import_sync_file(&file).unwrap().plays_added, 0);
+    let _ = std::fs::remove_dir_all(&root);
+}

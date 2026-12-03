@@ -40,13 +40,116 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (rescan) await core.scanLibrary();
   }
 
-  core.ScanOptionsDto _copyScan(core.ScanOptionsDto o, {List<String>? roots, List<String>? hidden, double? minDuration}) =>
+  core.ScanOptionsDto _copyScan(
+    core.ScanOptionsDto o, {
+    List<String>? roots,
+    List<String>? hidden,
+    double? minDuration,
+    List<String>? separators,
+    List<String>? exceptions,
+  }) =>
       core.ScanOptionsDto(
         roots: roots ?? o.roots,
         hidden: hidden ?? o.hidden,
         minDurationSecs: minDuration ?? o.minDurationSecs,
         respectNomedia: o.respectNomedia,
+        artistSeparators: separators ?? o.artistSeparators,
+        artistExceptions: exceptions ?? o.artistExceptions,
       );
+
+  Future<void> _artistSplitting(BuildContext context, core.ScanOptionsDto scan) async {
+    // Separators are shown with their spaces made visible, since " & " and "&" differ.
+    String show(String s) => s.replaceAll(' ', '·');
+    String unshow(String s) => s.replaceAll('·', ' ');
+    final seps = TextEditingController(text: scan.artistSeparators.map(show).join('\n'));
+    final exc = TextEditingController(text: scan.artistExceptions.join('\n'));
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Multiple artists'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('A tag like "Artist A feat. Artist B" lists the track under both artists.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: seps,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: 'Split at (one per line, · = space)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: exc,
+              maxLines: 5,
+              decoration: const InputDecoration(
+                labelText: 'Never split these names',
+                hintText: 'AC/DC\nSimon & Garfunkel',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save and re-read tags')),
+        ],
+      ),
+    );
+    if (save != true) return;
+    await _saveScan(_copyScan(
+      scan,
+      separators: seps.text.split('\n').map(unshow).where((s) => s.isNotEmpty).toList(),
+      exceptions: exc.text.split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList(),
+    ), rescan: false);
+    await core.rereadAllTags();
+  }
+
+  Future<void> _restore(BuildContext context, String musicHere) async {
+    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
+    final path = picked?.files.single.path;
+    if (path == null || !context.mounted) return;
+    final from = TextEditingController();
+    final to = TextEditingController(text: musicHere);
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore backup?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Your current library, history, playlists and settings here are replaced by the backup\'s. '
+              'Back up first if you might want them.'),
+          const SizedBox(height: 16),
+          const Text('Backup from another device? Say where its music folder is on this one '
+              '(leave the first box empty if the paths are the same):'),
+          TextField(
+            controller: from,
+            decoration: const InputDecoration(labelText: 'Music folder in the backup', hintText: '/storage/emulated/0/Music'),
+          ),
+          TextField(controller: to, decoration: const InputDecoration(labelText: 'Same music on this device')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore')),
+        ],
+      ),
+    );
+    if (go != true || !context.mounted) return;
+    try {
+      await core.stageRestore(backupPath: path, remap: [core.PathRemapDto(from: from.text.trim(), to: to.text.trim())]);
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Restart to finish'),
+          content: const Text('Close Waveline completely and open it again. The backup is applied as it starts.'),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+        ),
+      );
+    } catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +229,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (dest != null) await core.backupLibrary(destPath: dest);
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.people_outline),
+              title: const Text('Multiple artists'),
+              subtitle: Text('Split at ${scan.artistSeparators.length} separators; '
+                  '${scan.artistExceptions.length} names never split'),
+              onTap: () => _artistSplitting(context, scan),
+            ),
+            ListTile(
+              leading: const Icon(Icons.restore),
+              title: const Text('Restore from backup…'),
+              subtitle: const Text('Replaces this library. Works across devices: point it at where the music is here'),
+              onTap: () => _restore(context, scan.roots.isEmpty ? '' : scan.roots.first),
+            ),
           ],
           if (s != null) ...[
             _Header('Playback', t),
@@ -198,6 +314,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChangeEnd: (v) => core.setBookmarkMinSecs(secs: v >= 120 ? 1e9 : v * 60),
                 ),
               ),
+            SwitchListTile(
+              title: const Text('Resume when headphones reconnect'),
+              subtitle: const Text('Playback pauses when headphones or Bluetooth disconnect. Within 10 minutes, '
+                  'reconnecting the same ones carries on'),
+              value: s.resumeOnReconnect,
+              onChanged: (v) => c.updateSettings((x) => copySettings(x, resumeOnReconnect: v)),
+            ),
             ListTile(
               title: const Text('Shuffle style'),
               trailing: DropdownButton<String>(

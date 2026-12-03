@@ -385,11 +385,20 @@ impl Library {
         if let Some(a) = lib.get_setting("sort_articles")? {
             lib.articles = serde_json::from_str(&a).unwrap_or(lib.articles);
         }
+        // Give every library its sync identity up front, so backups (and copies of the file)
+        // always carry it and restored history is recognised by the device it came from.
+        lib.device_id()?;
         Ok(lib)
     }
 
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    /// The next scan re-reads every file's tags (after changing artist splitting, say).
+    pub fn mark_all_for_rescan(&self) -> Result<()> {
+        self.conn.execute("UPDATE tracks SET mtime = 0", [])?;
+        Ok(())
     }
 
     pub(crate) fn connection_mut(&mut self) -> &mut Connection {

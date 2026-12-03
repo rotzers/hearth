@@ -23,7 +23,7 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | --- | --- | --- | --- |
 | Playback, queue, shuffle, repeat, resume after restart | Done | Done | Queue editing: play next, add, remove, reorder |
 | Shuffle styles: random, smart (no same artist twice running), whole albums | Done | Done | |
-| Audiobook/podcast bookmarks (resume long tracks where you left off) | Done | Automatic | Threshold setting in core, no UI yet |
+| Audiobook/podcast bookmarks (resume long tracks where you left off) | Done | Automatic; threshold in Settings | |
 | Gapless | Done | — | |
 | Crossfade 0–12 s, smart (skips album neighbours) | Done | Done | |
 | Graphic EQ 5/10/15/31 band, parametric EQ, preamp, auto headroom | Done | Done | |
@@ -34,8 +34,8 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | Speed 0.5–2× (pitch kept), pitch ±12 semitones | Done | Done | Signalsmith Stretch (MIT); stays gapless; build needs libclang |
 | Sleep timer: time (fade or finish track), N tracks, end of album | Done | Done | |
 | Tag editor (single + batch, artwork, ReplayGain) | Done | Basic fields | |
-| Multi-artist splitting with exceptions (AC/DC…) | Done | — | |
-| Duplicates: find, keep best quality, merge history | Done | Done | Audio fingerprinting not started |
+| Multi-artist splitting with exceptions (AC/DC…) | Done | Settings → Multiple artists (re-reads tags) | |
+| Duplicates: find, keep best quality, merge history | Done | Done | Also by sound, below |
 | Library health: missing art/tags/track numbers, mixed formats | Done | Done | |
 | Fake-lossless detection (spectral cutoff) and damaged-file check | Done | Done | |
 | Hidden folders, `.nomedia`, minimum duration | Done | Done | |
@@ -43,7 +43,7 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | Full-text search as you type | Done | Done | |
 | Smart playlists (rules, nested groups) and listening mixes | Done | Done | |
 | M3U/M3U8 import/export, relative paths | Done | Done | |
-| One-file backup, path remapping on restore | Done | Backup only | |
+| One-file backup, restore with path remapping | Done | Done | Restore applies on next start; the device gets a new sync identity |
 | Synced lyrics (LRC, enhanced word timing, sidecar, embedded) | Done | Done | |
 | Lyrics editor: tap-to-sync, shift all, save as .lrc or in tags | Done (tested for FLAC, MP3, M4A, Opus) | Done | |
 | Floating lyrics | — | Android overlay (native); desktop mini lyrics window | |
@@ -54,20 +54,21 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | Home-screen widgets | C entry points for iOS (tested) | Android done; iOS sources + Xcode guide (docs/WIDGETS.md) | |
 | Lock-screen artwork | — | Done | Was missing before |
 | Android Auto browsing, CarPlay | — | Wired via audio_service | Needs device testing; CarPlay needs Apple entitlement |
-| Media buttons, auto-pause on disconnect | Desktop: media keys via MPRIS/SMTC; device-loss auto-pause | Mobile via audio_session | |
+| Media buttons | Desktop: MPRIS/SMTC | Mobile: audio_service | |
+| Auto-pause on disconnect, auto-resume on reconnect | Done: resumes only when the *same* device returns, within 10 min, unless you pressed play/pause | Mobile: audio_session (unplug, Bluetooth, calls) | Linux with PipeWire/PulseAudio moves the stream to the speakers instead of failing, so neither triggers there |
 | Sonic analysis: tempo, key (+ Camelot), energy, timbre, fingerprint | Done (synthetic-signal tests) | Library tools | On-device; nothing uploaded |
 | Radio from a song, "sounds like this" | Done | Done | |
 | Smart rules: BPM, key, "mixes well with" key, energy, work, conductor | Done | Done | |
 | Duplicates by sound (same recording, any tags/format) | Done (FLAC vs MP3 tested) | Done | |
 | Classical mode: works per recording, movement order, work/movement from titles | Done | Works tab (opt-in) | |
 | LAN remote: browser control with PIN | Done (HTTP + headless-browser tested) | Settings | Plain HTTP on the LAN |
-| Audiobook resume threshold | Done | Settings | |
 | Device-to-device sync: plays, ratings, favourites, resume points, playlists | Done (merge rules, folder, file and LAN tested) | Settings → Sync between devices | No account or server; shared folder, Wi-Fi (remote PIN) or file |
 
 ## Next steps
 
-1. Run `scripts/bootstrap_app.sh` on a development machine. Fix whatever the first `flutter run`
-   reports. The Dart side has never been compiled.
+1. Push to GitHub: the CI's "Flutter app" job runs `flutter analyze` and a Linux build, the
+   first time the Dart side is compiled anywhere. Then run `scripts/bootstrap_app.sh` locally
+   and fix whatever the first `flutter run` reports. See docs/GETTING_STARTED.md.
 2. Do the spike's device checks: 30 minutes of locked-screen playback with a phone call
    interruption on Android and iOS.
 3. Check Windows media controls (SMTC) on a real Windows machine: media overlay, keyboard media

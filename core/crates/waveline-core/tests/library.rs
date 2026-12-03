@@ -401,3 +401,29 @@ fn classical_works_from_tags_and_titles() {
     assert!(lib.works(Some("Mozart")).unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn changing_artist_splitting_applies_after_rereading_tags() {
+    if !common::have_ffmpeg() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("waveline-split-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    classical_file(&dir.join("a.flac"), &[("title", "Song"), ("artist", "Simon & Garfunkel"), ("album", "Bridge")]);
+    let mut lib = Library::open_in_memory().unwrap();
+    let mut opts = ScanOptions::new(vec![dir.clone()]);
+    opts.min_duration_secs = 0.0;
+    opts.split.exceptions.clear();
+    waveline_core::library::scan(&mut lib, &opts, |_| {}).unwrap();
+    let artists = |lib: &Library| lib.track_by_path(&dir.join("a.flac")).unwrap().unwrap().artists;
+    assert_eq!(artists(&lib), ["Simon", "Garfunkel"], "split at ' & ' without an exception");
+    opts.split.exceptions = vec!["Simon & Garfunkel".into()];
+    // Unchanged files aren't re-read...
+    waveline_core::library::scan(&mut lib, &opts, |_| {}).unwrap();
+    assert_eq!(artists(&lib), ["Simon", "Garfunkel"]);
+    // ...until asked to.
+    lib.mark_all_for_rescan().unwrap();
+    waveline_core::library::scan(&mut lib, &opts, |_| {}).unwrap();
+    assert_eq!(artists(&lib), ["Simon & Garfunkel"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

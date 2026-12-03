@@ -221,6 +221,7 @@ core.SettingsDto copySettings(
   String? shuffleMode,
   double? speed,
   double? pitchSemitones,
+  bool? resumeOnReconnect,
 }) {
   return core.SettingsDto(
     crossfadeSecs: crossfadeSecs ?? s.crossfadeSecs,
@@ -236,5 +237,6 @@ core.SettingsDto copySettings(
     shuffleMode: shuffleMode ?? s.shuffleMode,
     speed: speed ?? s.speed,
     pitchSemitones: pitchSemitones ?? s.pitchSemitones,
+    resumeOnReconnect: resumeOnReconnect ?? s.resumeOnReconnect,
   );
 }

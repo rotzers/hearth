@@ -542,3 +542,70 @@ fn player_clock_follows_speed() {
     let p1 = player.status().position_secs;
     assert!(((p1 - p0) - 1.0).abs() < 0.15, "advanced {} s in 0.5 s at 2x", p1 - p0);
 }
+
+fn wait_for(player: &Player, want: PlaybackState, within: Duration) -> bool {
+    let end = std::time::Instant::now() + within;
+    while std::time::Instant::now() < end {
+        if player.status().state == want {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    player.status().state == want
+}
+
+#[test]
+fn pauses_on_disconnect_and_resumes_when_the_same_device_returns() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let make = |resume: bool| {
+        let mut settings = transparent();
+        settings.resume_on_reconnect = resume;
+        let p = Player::new(PlayerConfig {
+            backend: Backend::Null { format: CD, realtime: true },
+            buffer_ms: 200,
+            settings,
+        })
+        .unwrap();
+        p.set_queue(vec![item(tone(440, 30.0, "flac"))], 0, true);
+        assert!(wait_for(&p, PlaybackState::Playing, Duration::from_secs(2)));
+        p
+    };
+
+    // Unplugged: pause, and stay paused while it's gone (no music from "the speakers").
+    let p = make(true);
+    p.simulate_null_device(false);
+    p.simulate_output_lost();
+    assert!(wait_for(&p, PlaybackState::Paused, Duration::from_secs(1)));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(p.status().state, PlaybackState::Paused);
+    // Plugged back in: resumes by itself.
+    p.simulate_null_device(true);
+    assert!(wait_for(&p, PlaybackState::Playing, Duration::from_secs(4)), "resumed");
+    let pos = p.status().position_secs;
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(p.status().position_secs > pos, "and the clock moves");
+
+    // Pausing by hand in between cancels the automatic resume.
+    let p = make(true);
+    p.simulate_null_device(false);
+    p.simulate_output_lost();
+    assert!(wait_for(&p, PlaybackState::Paused, Duration::from_secs(1)));
+    p.pause();
+    p.simulate_null_device(true);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(p.status().state, PlaybackState::Paused);
+
+    // Setting off: stays paused.
+    let p = make(false);
+    p.simulate_null_device(false);
+    p.simulate_output_lost();
+    assert!(wait_for(&p, PlaybackState::Paused, Duration::from_secs(1)));
+    p.simulate_null_device(true);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(p.status().state, PlaybackState::Paused);
+    // …but the output came back, so pressing play works.
+    p.play();
+    assert!(wait_for(&p, PlaybackState::Playing, Duration::from_secs(2)));
+}

@@ -4,8 +4,9 @@ A free, open-source music player for local files on Android, iOS, macOS, Windows
 Gapless by default, with a parametric/graphic EQ, ReplayGain, crossfade, smart playlists and a
 real library database. Flutter UI, Rust audio and library core. Licensed MPL-2.0.
 
-> **Status: early development.** The Rust core is implemented and tested (59 tests). The Flutter
-> app is written but has not been compiled yet. See [docs/STATUS.md](docs/STATUS.md).
+> **Status: early development.** The Rust core is implemented and tested. The Flutter app is
+> written but has not been compiled yet. Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md);
+> what's done and tested is in [docs/STATUS.md](docs/STATUS.md).
 
 ## Layout
 

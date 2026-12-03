@@ -152,10 +152,18 @@ pub struct EngineSettings {
     /// Pitch shift in semitones, −12…+12 (−0.3177 retunes A440 to A432).
     #[serde(default)]
     pub pitch_semitones: f32,
+    /// After pausing because the output device disappeared (headphones unplugged, Bluetooth out
+    /// of range), resume when that same device comes back within 10 minutes.
+    #[serde(default = "yes")]
+    pub resume_on_reconnect: bool,
 }
 
 fn one() -> f32 {
     1.0
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for EngineSettings {
@@ -177,6 +185,7 @@ impl Default for EngineSettings {
             device_eq: None,
             speed: 1.0,
             pitch_semitones: 0.0,
+            resume_on_reconnect: true,
         }
     }
 }

@@ -103,11 +103,7 @@ pub struct PreviousTrack {
 }
 
 enum Command {
-    SetQueue {
-        items: Vec<QueueItem>,
-        start: usize,
-        play: bool,
-    },
+    SetQueue { items: Vec<QueueItem>, start: usize, play: bool },
     Enqueue(Vec<QueueItem>, EnqueuePosition),
     Remove(usize),
     Move(usize, usize),
@@ -122,7 +118,6 @@ enum Command {
     Settings(Box<EngineSettings>),
     Sleep(Option<SleepTimer>),
     SetDevice(Option<String>),
-    #[cfg_attr(not(feature = "output-cpal"), allow(dead_code))]
     OutputFailed(String),
     Shutdown,
 }
@@ -238,6 +233,8 @@ impl Player {
             pending_end: None,
             pending_sleep: None,
             retry_output_at: None,
+            reconnect: None,
+            next_probe: Instant::now(),
             block: vec![0.0; BLOCK_FRAMES * started.format.channels as usize],
         };
         let thread = std::thread::Builder::new()
@@ -305,6 +302,18 @@ impl Player {
         self.send(Command::SetDevice(device));
     }
 
+    /// Test hook: the output device disappears (as the system backend reports it).
+    #[doc(hidden)]
+    pub fn simulate_output_lost(&self) {
+        self.send(Command::OutputFailed("simulated".into()));
+    }
+
+    /// Test hook: unplug/replug the null device.
+    #[doc(hidden)]
+    pub fn simulate_null_device(&self, present: bool) {
+        self.shared.out.null_absent.store(!present, Ordering::Relaxed);
+    }
+
     /// Events since the last call (non-blocking).
     pub fn poll_events(&self) -> Vec<PlayerEvent> {
         self.events.try_iter().collect()
@@ -369,6 +378,9 @@ fn start_output(
         }),
         Backend::Null { format, realtime } => {
             let _ = tx;
+            if shared.null_absent.load(Ordering::Relaxed) {
+                return Err(crate::error::Error::Output("null device unplugged".into()));
+            }
             Ok(output::start_null(*format, *realtime, buffer_ms, shared))
         }
     }
@@ -395,8 +407,14 @@ struct Worker {
     pending_end: Option<u64>,
     pending_sleep: Option<u64>,
     retry_output_at: Option<Instant>,
+    /// Paused because this device disappeared at this time; resume if it comes back.
+    reconnect: Option<(String, Instant)>,
+    next_probe: Instant,
     block: Vec<f32>,
 }
+
+/// How long after a disconnect a returning device still resumes playback.
+const RECONNECT_WINDOW: Duration = Duration::from_secs(600);
 
 impl Worker {
     fn run(mut self) {
@@ -418,6 +436,7 @@ impl Worker {
                     self.reopen_output(None);
                 }
             }
+            self.check_reconnect();
             // 4. Wait for a command or for buffer space.
             if !rendered {
                 match self.rx.recv_timeout(Duration::from_millis(5)) {
@@ -600,6 +619,7 @@ impl Worker {
     fn handle(&mut self, cmd: Command) {
         match cmd {
             Command::SetQueue { items, start, play } => {
+                self.reconnect = None;
                 self.flush();
                 self.generation += 1;
                 self.renderer.set_queue(items, start);
@@ -659,6 +679,7 @@ impl Worker {
                 self.publish_queue();
             }
             Command::Play => {
+                self.reconnect = None;
                 if self.renderer.is_ended() || self.renderer.is_halted() {
                     self.renderer.resume();
                 }
@@ -667,6 +688,7 @@ impl Worker {
                 }
             }
             Command::Pause => {
+                self.reconnect = None;
                 if self.state == PlaybackState::Playing {
                     self.set_state(PlaybackState::Paused);
                 }
@@ -676,6 +698,7 @@ impl Worker {
                 self.handle(cmd);
             }
             Command::Stop => {
+                self.reconnect = None;
                 self.flush();
                 let previous = self.interrupted.take();
                 let _ = self.events.send(PlayerEvent::Stopped { previous });
@@ -729,6 +752,11 @@ impl Worker {
                 // Auto-pause on disconnect, then try the (new) default device.
                 if self.state == PlaybackState::Playing {
                     self.set_state(PlaybackState::Paused);
+                    let lost = self.shared.inner.lock().device.clone();
+                    if let (Some(lost), true) = (lost, self.renderer.settings().resume_on_reconnect) {
+                        self.reconnect = Some((lost, Instant::now()));
+                        self.next_probe = Instant::now() + Duration::from_millis(500);
+                    }
                 }
                 let _ = self.events.send(PlayerEvent::OutputLost { reason: reason.clone() });
                 self.output = None;
@@ -745,6 +773,43 @@ impl Worker {
             let _ = self.renderer.seek(0.0);
         }
         self.drain_render_events();
+    }
+
+    /// Is the device we lost available again?
+    fn device_is_back(&self, lost: &str) -> bool {
+        match &self.backend {
+            #[cfg(feature = "output-cpal")]
+            Backend::System { device: None } => output::default_device_name().as_deref() == Some(lost),
+            #[cfg(feature = "output-cpal")]
+            Backend::System { device: Some(name) } => name == lost && output::list_devices().iter().any(|d| d == lost),
+            Backend::Null { .. } => lost == "null" && !self.shared.out.null_absent.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Resume after a disconnect once the same device is back (not on whatever replaced it,
+    /// so unplugging headphones never ends with music from the speakers).
+    fn check_reconnect(&mut self) {
+        let Some((lost, at)) = self.reconnect.clone() else { return };
+        let now = Instant::now();
+        if now < self.next_probe {
+            return;
+        }
+        self.next_probe = now + Duration::from_secs(1);
+        if now.duration_since(at) > RECONNECT_WINDOW || self.state != PlaybackState::Paused {
+            self.reconnect = None;
+            return;
+        }
+        if !self.device_is_back(&lost) {
+            return;
+        }
+        if self.output.is_none() || self.shared.inner.lock().device.as_deref() != Some(lost.as_str()) {
+            self.reopen_output(None);
+        }
+        if self.output.is_some() && self.shared.inner.lock().device.as_deref() == Some(lost.as_str()) {
+            self.reconnect = None;
+            log::info!("{lost} is back: resuming");
+            self.set_state(PlaybackState::Playing);
+        }
     }
 
     fn reopen_output(&mut self, _reason: Option<String>) {

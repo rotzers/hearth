@@ -25,6 +25,8 @@ pub struct OutputShared {
     pub underruns: AtomicU64,
     /// Set by the callback when it output silence because the buffer was empty.
     pub starved: AtomicBool,
+    /// Test hook: the null device is "unplugged" (opening it fails).
+    pub null_absent: AtomicBool,
 }
 
 /// Lives inside the device callback.
@@ -182,6 +184,18 @@ pub fn list_devices() -> Vec<String> {
 #[cfg(not(feature = "output-cpal"))]
 pub fn list_devices() -> Vec<String> {
     Vec::new()
+}
+
+/// Name of the system's current default output device.
+#[cfg(feature = "output-cpal")]
+pub fn default_device_name() -> Option<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    cpal::default_host().default_output_device().and_then(|d| d.description().ok()).map(|d| d.to_string())
+}
+
+#[cfg(not(feature = "output-cpal"))]
+pub fn default_device_name() -> Option<String> {
+    None
 }
 
 #[cfg(feature = "output-cpal")]

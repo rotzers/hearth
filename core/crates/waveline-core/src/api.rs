@@ -215,7 +215,11 @@ impl Core {
     pub fn open_with(data_dir: impl AsRef<Path>, backend: Option<Backend>) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&data_dir)?;
+        let restored = apply_pending_restore(&data_dir)?;
         let library = Library::open(data_dir.join("library.db"))?;
+        if restored {
+            library.take_new_sync_identity()?;
+        }
         let settings: EngineSettings = library.get_json(KEY_ENGINE)?.unwrap_or_default();
         let backend = backend.unwrap_or_else(default_backend);
         let player = match Player::new(PlayerConfig { backend, buffer_ms: 300, settings: settings.clone() }) {
@@ -481,6 +485,20 @@ impl Core {
     pub fn backup_to(&self, dest: &Path) -> Result<()> {
         self.save_queue();
         backup::create(&self.library.lock(), dest)
+    }
+
+    /// Restore a backup the next time the library opens (the open database can't be replaced
+    /// underneath the running app). `remap` rewrites path prefixes, e.g. a phone's
+    /// `/storage/emulated/0/Music` to `/home/me/Music`. The app should then restart.
+    pub fn stage_restore(&self, backup_file: &Path, remap: &[(String, String)]) -> Result<()> {
+        // Check it now, so a wrong file is reported straight away.
+        {
+            let c = rusqlite::Connection::open_with_flags(backup_file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            c.query_row("SELECT count(*) FROM tracks", [], |r| r.get::<_, i64>(0))
+                .map_err(|_| Error::Other(format!("{} is not a Waveline backup", backup_file.display())))?;
+        }
+        std::fs::copy(backup_file, self.data_dir.join(PENDING_RESTORE))?;
+        write_json_atomic(&self.data_dir.join(PENDING_REMAP), &remap.to_vec())
     }
 
     // ----- system media controls (desktop) ---------------------------------------------------
@@ -1142,4 +1160,29 @@ fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let f = std::fs::File::open(path)?;
     serde_json::from_reader(std::io::BufReader::new(f)).map_err(|e| Error::Other(format!("{}: {e}", path.display())))
+}
+
+const PENDING_RESTORE: &str = "restore-pending.db";
+const PENDING_REMAP: &str = "restore-pending.json";
+
+/// Apply a restore staged by [`Core::stage_restore`]. Returns whether one was applied.
+fn apply_pending_restore(data_dir: &Path) -> Result<bool> {
+    let pending = data_dir.join(PENDING_RESTORE);
+    if !pending.exists() {
+        return Ok(false);
+    }
+    let remap: Vec<(String, String)> = read_json(&data_dir.join(PENDING_REMAP)).unwrap_or_default();
+    let result = backup::restore(&pending, &data_dir.join("library.db"), &remap);
+    let _ = std::fs::remove_file(&pending);
+    let _ = std::fs::remove_file(data_dir.join(PENDING_REMAP));
+    match result {
+        Ok(report) => {
+            log::info!("restored backup: {report:?}");
+            Ok(true)
+        }
+        Err(e) => {
+            log::warn!("staged restore failed, keeping the current library: {e}");
+            Ok(false)
+        }
+    }
 }

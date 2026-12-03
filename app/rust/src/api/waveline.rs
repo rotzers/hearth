@@ -207,6 +207,8 @@ pub struct SettingsDto {
     pub speed: f32,
     /// −12…+12 semitones.
     pub pitch_semitones: f32,
+    /// Resume when the output that disappeared (headphones, Bluetooth) comes back.
+    pub resume_on_reconnect: bool,
 }
 
 pub struct EqBandDto {
@@ -257,6 +259,10 @@ pub struct ScanOptionsDto {
     pub hidden: Vec<String>,
     pub min_duration_secs: f64,
     pub respect_nomedia: bool,
+    /// Where multi-artist tags are split ("; ", " feat. ", " & "…).
+    pub artist_separators: Vec<String>,
+    /// Names never split ("AC/DC", "Simon & Garfunkel").
+    pub artist_exceptions: Vec<String>,
 }
 
 pub struct TagChangeDto {
@@ -363,6 +369,8 @@ pub fn get_scan_options() -> anyhow::Result<ScanOptionsDto> {
         hidden: o.hidden.iter().map(|p| p.to_string_lossy().into_owned()).collect(),
         min_duration_secs: o.min_duration_secs,
         respect_nomedia: o.respect_nomedia,
+        artist_separators: o.split.separators.clone(),
+        artist_exceptions: o.split.exceptions.clone(),
     })
 }
 
@@ -373,8 +381,18 @@ pub fn set_scan_options(options: ScanOptionsDto) -> anyhow::Result<()> {
     o.hidden = options.hidden.into_iter().map(PathBuf::from).collect();
     o.min_duration_secs = options.min_duration_secs;
     o.respect_nomedia = options.respect_nomedia;
+    // Separators keep their spaces (" & " differs from "&"); empty lines are dropped.
+    o.split.separators = options.artist_separators.into_iter().filter(|s| !s.is_empty()).collect();
+    o.split.exceptions =
+        options.artist_exceptions.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     c.set_scan_options(&o)?;
     Ok(())
+}
+
+/// Re-read every file's tags on a background scan (after changing how artists are split).
+pub fn reread_all_tags() -> anyhow::Result<()> {
+    core()?.with_library(|l| l.mark_all_for_rescan())?;
+    scan_library()
 }
 
 /// Start a library scan in the background. Progress arrives on the event stream.
@@ -776,6 +794,7 @@ pub fn get_settings() -> anyhow::Result<SettingsDto> {
         .into(),
         speed: s.speed,
         pitch_semitones: s.pitch_semitones,
+        resume_on_reconnect: s.resume_on_reconnect,
     })
 }
 
@@ -807,6 +826,7 @@ pub fn set_settings(settings: SettingsDto) -> anyhow::Result<()> {
         };
         s.speed = settings.speed.clamp(0.5, 2.0);
         s.pitch_semitones = settings.pitch_semitones.clamp(-12.0, 12.0);
+        s.resume_on_reconnect = settings.resume_on_reconnect;
     })?;
     Ok(())
 }
@@ -1260,4 +1280,21 @@ pub fn export_sync_file(path: String) -> anyhow::Result<()> {
 
 pub fn import_sync_file(path: String) -> anyhow::Result<SyncReportDto> {
     Ok(core()?.import_sync_file(std::path::Path::new(&path))?.into())
+}
+
+// ----- restore ----------------------------------------------------------------------------------
+
+pub struct PathRemapDto {
+    /// Music folder as the backup knows it ("/storage/emulated/0/Music").
+    pub from: String,
+    /// Where that music is on this device ("/home/me/Music").
+    pub to: String,
+}
+
+/// Restore a backup when Waveline next starts (it can't replace the library while running).
+/// Ask the user to restart. Throws straight away if the file isn't a Waveline backup.
+pub fn stage_restore(backup_path: String, remap: Vec<PathRemapDto>) -> anyhow::Result<()> {
+    let pairs: Vec<(String, String)> =
+        remap.into_iter().filter(|r| !r.from.trim().is_empty()).map(|r| (r.from, r.to)).collect();
+    Ok(core()?.stage_restore(std::path::Path::new(&backup_path), &pairs)?)
 }

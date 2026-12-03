@@ -595,6 +595,17 @@ impl Library {
         Ok(n)
     }
 
+    /// After restoring a backup: this device gets a new sync identity (the backup's may still
+    /// be in use on the device it came from), while the restored history keeps its original
+    /// identity so other devices recognise those plays and don't count them twice.
+    pub fn take_new_sync_identity(&self) -> Result<()> {
+        let old = self.device_id()?;
+        let conn = self.connection();
+        conn.execute("UPDATE plays SET origin = ?1, origin_id = id WHERE origin IS NULL", [&old])?;
+        conn.execute("DELETE FROM settings WHERE key = 'device_id' OR key LIKE 'sync_%'", [])?;
+        Ok(())
+    }
+
     /// Per-peer progress for incremental LAN sync: (their plays we have up to, our plays they
     /// have up to).
     pub fn sync_cursors(&self, peer: &str) -> Result<(i64, i64)> {
