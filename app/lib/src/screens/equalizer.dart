@@ -16,6 +16,7 @@ class EqualizerScreen extends StatefulWidget {
 class _EqualizerScreenState extends State<EqualizerScreen> {
   core.EqDto? _eq;
   List<core.EqDto> _presets = const [];
+  core.EqProfilesDto? _profiles;
 
   @override
   void initState() {
@@ -26,9 +27,11 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
   Future<void> _load() async {
     final eq = await core.currentEq();
     final presets = await core.eqPresets();
+    final profiles = await core.getEqProfiles();
     setState(() {
       _eq = eq;
       _presets = presets;
+      _profiles = profiles;
     });
   }
 
@@ -173,10 +176,85 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                     child: const Text('Reset'),
                   ),
                 ]),
+              if (_profiles != null) ..._autoSwitch(context, _profiles!),
               Text('Tip: import headphone corrections from AutoEQ (ParametricEQ.txt).',
                   style: Theme.of(context).textTheme.bodySmall),
               SizedBox(height: math.max(0, MediaQuery.paddingOf(context).bottom)),
             ]),
     );
+  }
+
+  /// Bind saved presets to the output device (headphones vs speakers) or to a genre.
+  /// Device beats album beats genre; nothing bound → the EQ above.
+  List<Widget> _autoSwitch(BuildContext context, core.EqProfilesDto p) {
+    final device = core.status().device;
+    Future<void> save(core.EqProfilesDto n) async {
+      await core.setEqProfiles(profiles: n);
+      setState(() => _profiles = n);
+    }
+
+    core.EqProfilesDto copy({List<core.EqBindingDto>? devices, List<core.EqBindingDto>? genres}) =>
+        core.EqProfilesDto(devices: devices ?? p.devices, albums: p.albums, genres: genres ?? p.genres);
+
+    Future<String?> pickPreset() => showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(title: const Text('Preset'), children: [
+            for (final pr in _presets) SimpleDialogOption(onPressed: () => Navigator.pop(ctx, pr.name), child: Text(pr.name)),
+          ]),
+        );
+
+    return [
+      const Divider(height: 32),
+      Text('Switch automatically', style: Theme.of(context).textTheme.titleSmall),
+      Text('Currently using: ${core.eqSource() == 'device' ? 'device preset' : core.eqSource() == 'track' ? 'album/genre preset' : 'the EQ above'}',
+          style: Theme.of(context).textTheme.bodySmall),
+      for (final (kind, list) in [('Device', p.devices), ('Genre', p.genres), ('Album', p.albums)])
+        for (final b in list)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(kind == 'Device' ? Icons.headphones : kind == 'Genre' ? Icons.category_outlined : Icons.album),
+            title: Text(b.key),
+            subtitle: Text('$kind → ${b.preset}'),
+            trailing: IconButton(
+              icon: const Icon(Icons.close),
+              onPressed: () => save(core.EqProfilesDto(
+                devices: [...p.devices]..remove(b),
+                albums: [...p.albums]..remove(b),
+                genres: [...p.genres]..remove(b),
+              )),
+            ),
+          ),
+      if (device != null && _presets.isNotEmpty)
+        TextButton.icon(
+          icon: const Icon(Icons.headphones),
+          label: Text('Use a preset whenever "$device" is the output'),
+          onPressed: () async {
+            final preset = await pickPreset();
+            if (preset == null) return;
+            await save(copy(devices: [...p.devices.where((b) => b.key != device), core.EqBindingDto(key: device, preset: preset)]));
+          },
+        ),
+      if (_presets.isNotEmpty)
+        TextButton.icon(
+          icon: const Icon(Icons.category_outlined),
+          label: const Text('Use a preset for a genre'),
+          onPressed: () async {
+            final ctl = TextEditingController();
+            final genre = await showDialog<String>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Genre'),
+                content: TextField(controller: ctl, autofocus: true),
+                actions: [TextButton(onPressed: () => Navigator.pop(ctx, ctl.text.trim()), child: const Text('Next'))],
+              ),
+            );
+            if (genre == null || genre.isEmpty) return;
+            final preset = await pickPreset();
+            if (preset == null) return;
+            await save(copy(genres: [...p.genres.where((b) => b.key != genre), core.EqBindingDto(key: genre, preset: preset)]));
+          },
+        ),
+      const SizedBox(height: 16),
+    ];
   }
 }

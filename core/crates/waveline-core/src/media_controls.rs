@@ -9,13 +9,22 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+#[cfg(all(feature = "media-controls", any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 use std::time::Duration;
 
 use parking_lot::Mutex;
 
+#[cfg_attr(
+    not(all(feature = "media-controls", any(target_os = "linux", target_os = "windows", target_os = "macos"))),
+    allow(unused_imports)
+)]
 use crate::engine::{PlaybackState, Player};
 use crate::error::{Error, Result};
 use crate::library::Library;
+#[cfg_attr(
+    not(all(feature = "media-controls", any(target_os = "linux", target_os = "windows", target_os = "macos"))),
+    allow(unused_imports)
+)]
 use crate::lyrics::{self, Lyrics};
 
 /// Running media controls. Dropping the handle unregisters them.

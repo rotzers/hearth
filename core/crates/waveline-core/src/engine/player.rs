@@ -103,7 +103,11 @@ pub struct PreviousTrack {
 }
 
 enum Command {
-    SetQueue { items: Vec<QueueItem>, start: usize, play: bool },
+    SetQueue {
+        items: Vec<QueueItem>,
+        start: usize,
+        play: bool,
+    },
     Enqueue(Vec<QueueItem>, EnqueuePosition),
     Remove(usize),
     Move(usize, usize),
@@ -118,6 +122,7 @@ enum Command {
     Settings(Box<EngineSettings>),
     Sleep(Option<SleepTimer>),
     SetDevice(Option<String>),
+    #[cfg_attr(not(feature = "output-cpal"), allow(dead_code))]
     OutputFailed(String),
     Shutdown,
 }

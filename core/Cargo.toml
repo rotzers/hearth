@@ -10,7 +10,7 @@ rust-version = "1.85"
 repository = "https://github.com/OWNER/waveline"
 
 [workspace.dependencies]
-waveline-core = { path = "crates/waveline-core" }
+waveline-core = { path = "crates/waveline-core", version = "0.1.0" }
 anyhow = "1"
 thiserror = "2"
 log = "0.4"

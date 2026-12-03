@@ -1,6 +1,6 @@
 # Implementation status
 
-As of 30 November 2026. "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
+As of 3 December 2026. "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
 written but **not yet compiled or run** (the development sandbox could not install Flutter).
 
 ## Month-1 spike (go/no-go gate)
@@ -14,35 +14,41 @@ written but **not yet compiled or run** (the development sandbox could not insta
 | Output through cpal | Verified on Linux (ALSA); Windows/macOS/Android/iOS compile in CI only |
 | Flutter ↔ Rust bridge on 5 platforms | Bridge crate compiles; app not yet built |
 | Background playback, locked screen (Android/iOS) | **Not verified.** Needs a device |
-| Lock-screen controls on each platform | Android/iOS/macOS wired via audio_service; Windows SMTC and Linux MPRIS still to do |
+| Lock-screen controls on each platform | Linux MPRIS verified end to end over D-Bus (automated test). Windows SMTC compiles, not run. Android/iOS/macOS wired via audio_service, not run |
 
 ## Features from the plan
 
 | Feature | Core | App | Notes |
 | --- | --- | --- | --- |
 | Playback, queue, shuffle, repeat, resume after restart | Done | Done | Queue editing: play next, add, remove, reorder |
+| Shuffle styles: random, smart (no same artist twice running), whole albums | Done | Done | |
+| Audiobook/podcast bookmarks (resume long tracks where you left off) | Done | Automatic | Threshold setting in core, no UI yet |
 | Gapless | Done | — | |
 | Crossfade 0–12 s, smart (skips album neighbours) | Done | Done | |
 | Graphic EQ 5/10/15/31 band, parametric EQ, preamp, auto headroom | Done | Done | |
 | EQ presets: 14 built-in, user presets, AutoEQ / Equalizer APO import | Done | Done | |
-| Per-device / per-genre EQ auto-switching | Not started | — | Phase 2 |
-| ReplayGain track/album/smart, on-device R128 scan | Done | Setting only | Scan is CLI-only so far |
+| Per-device / per-album / per-genre EQ auto-switching | Done | Done | Device beats album beats genre |
+| ReplayGain track/album/smart, on-device R128 scan | Done | Done | Scan writes tags; Library tools screen |
 | Look-ahead limiter, balance, mono, volume ramp | Done | Done | |
-| Speed / pitch | Not started | — | Needs a permissive time-stretch library |
+| Speed 0.5–2× (pitch kept), pitch ±12 semitones | Done | Done | Signalsmith Stretch (MIT); stays gapless; build needs libclang |
 | Sleep timer: time (fade or finish track), N tracks, end of album | Done | Done | |
 | Tag editor (single + batch, artwork, ReplayGain) | Done | Basic fields | |
 | Multi-artist splitting with exceptions (AC/DC…) | Done | — | |
 | Duplicates: find, keep best quality, merge history | Done | Done | Audio fingerprinting not started |
+| Library health: missing art/tags/track numbers, mixed formats | Done | Done | |
+| Fake-lossless detection (spectral cutoff) and damaged-file check | Done | Done | |
 | Hidden folders, `.nomedia`, minimum duration | Done | Done | |
 | Browse by folder, artist, album, genre; sort; ignore articles | Done | Done | |
 | Full-text search as you type | Done | Done | |
 | Smart playlists (rules, nested groups) and listening mixes | Done | Done | |
 | M3U/M3U8 import/export, relative paths | Done | Done | |
 | One-file backup, path remapping on restore | Done | Backup only | |
-| Synced lyrics (LRC, enhanced word timing, sidecar, embedded) | Done | Done | LRCLIB fetch, editor UI, floating window not started |
+| Synced lyrics (LRC, enhanced word timing, sidecar, embedded) | Done | Done | Editor UI and floating window not started |
+| Online lyrics (LRCLIB, opt-in, cached) | Done | Done | |
+| Lyric line on car/watch/lock-screen displays | Done (desktop, verified on MPRIS) | Done (mobile, audio_service) | |
 | Dark / OLED / album-art colours / Material You | — | Done | |
 | Android Auto browsing, CarPlay | — | Wired via audio_service | Needs device testing; CarPlay needs Apple entitlement |
-| Media buttons, auto-pause on disconnect | Desktop: device-loss auto-pause in core | Mobile via audio_session | |
+| Media buttons, auto-pause on disconnect | Desktop: media keys via MPRIS/SMTC; device-loss auto-pause | Mobile via audio_session | |
 | Widgets, custom layouts, floating lyrics | Not started | Not started | Phase 3 |
 | Device-to-device sync, LAN remote, sonic analysis, classical mode | Not started | — | Phase 4 |
 
@@ -52,6 +58,7 @@ written but **not yet compiled or run** (the development sandbox could not insta
    reports. The Dart side has never been compiled.
 2. Do the spike's device checks: 30 minutes of locked-screen playback with a phone call
    interruption on Android and iOS.
-3. Add Windows SMTC and Linux MPRIS from Rust (the `souvlaki` crate, MIT) so desktop media keys
-   and system controls work.
+3. Check Windows media controls (SMTC) on a real Windows machine: media overlay, keyboard media
+   keys, lyric line.
 4. Apply for the CarPlay audio entitlement.
+5. Phase 3: home-screen widgets, floating lyrics window, lyrics editor.

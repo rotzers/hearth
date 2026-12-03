@@ -22,10 +22,13 @@ real library database. Flutter UI, Rust audio and library core. Licensed MPL-2.0
 
 Requirements: Rust 1.85+, and ffmpeg on `PATH` for the tests, which generate their own audio
 fixtures. On Linux you also need the ALSA headers (`sudo apt install libasound2-dev`).
+Speed/pitch (the default `time-stretch` feature) needs libclang (`sudo apt install clang`, or
+LLVM on Windows/macOS); build with `--no-default-features --features output-cpal,opus` to skip
+it. The MPRIS test needs `dbus-daemon` and `gdbus` and skips itself without them.
 
 ```sh
 cd core
-cargo test --workspace        # 59 tests: gapless per format, engine, library, facade
+cargo test --workspace        # 77 tests: gapless per format, engine, library, analysis, MPRIS
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check licenses     # no GPL/AGPL dependencies (App Store compatibility)
 ```
@@ -44,6 +47,9 @@ $W scan ~/Music --db lib.db --hide ~/Music/Audiobooks
 $W search "daft lucky" --db lib.db
 $W dupes --db lib.db
 $W loudness album/*.flac --write                                # EBU R128 → ReplayGain tags
+$W play podcast.opus --speed 1.5                                # pitch kept; --pitch -2 for key
+$W play album/*.flac --lyrics-in-metadata                       # lyric line in MPRIS/SMTC title
+$W check *.flac                                                 # fake-lossless + damaged files
 $W devices
 ```
 

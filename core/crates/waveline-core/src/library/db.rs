@@ -811,7 +811,7 @@ impl Library {
     }
 
     /// (track id, path, album id, has ReplayGain) for every track.
-    pub fn loudness_candidates(&self) -> Result<Vec<(i64, PathBuf, Option<i64>, bool)>> {
+    pub fn loudness_candidates(&self) -> Result<Vec<LoudnessCandidate>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, path, album_id, rg_track_gain IS NOT NULL FROM tracks ORDER BY album_id, disc_no, track_no",
         )?;
@@ -1052,6 +1052,9 @@ impl Library {
 pub(crate) fn like_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
+
+/// (track id, path, album id, already has ReplayGain)
+pub type LoudnessCandidate = (i64, PathBuf, Option<i64>, bool);
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,9 @@
 //! Opt-in lyrics lookup on LRCLIB (<https://lrclib.net>, free, no API key), with an on-disk
 //! cache so each track is looked up at most once (misses are retried after a week).
 
+// Without the feature only the cache half is live; the network half compiles to stubs.
+#![cfg_attr(not(feature = "online-lyrics"), allow(dead_code, unused_imports))]
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

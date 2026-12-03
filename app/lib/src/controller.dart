@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 
 import 'rust/api/waveline.dart' as core;
@@ -26,6 +28,11 @@ class PlayerController extends ChangeNotifier {
     settings = await core.getSettings();
     queue = await core.queue();
     _events = core.eventStream().listen(_onEvent);
+    // Linux (MPRIS) and Windows (SMTC) talk to the system directly from the core; mobile and
+    // macOS go through audio_service (media_handler.dart).
+    if (Platform.isLinux || Platform.isWindows) {
+      core.enableMediaControls().catchError((Object e) => debugPrint('media controls: $e'));
+    }
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) => _poll());
     await _refreshArtwork();
   }
@@ -60,6 +67,9 @@ class PlayerController extends ChangeNotifier {
         messages.add('Sleep timer: playback stopped');
       case 'scan_progress':
         scanMessage.value = 'Scanning… ${e.done}/${e.total}';
+      case 'job_progress':
+        final label = const {'loudness': 'Measuring loudness', 'quality': 'Checking quality', 'verify': 'Verifying files'}[e.message] ?? 'Working';
+        scanMessage.value = e.done >= e.total ? null : '$label… ${e.done}/${e.total}';
       case 'scan_finished':
         scanMessage.value = null;
         libraryVersion.value++;
@@ -111,7 +121,7 @@ class PlayerController extends ChangeNotifier {
     final updated = edit(s);
     await core.setSettings(settings: updated);
     settings = updated;
-    if (updated.shuffle != s.shuffle) await refreshQueue();
+    if (updated.shuffle != s.shuffle || updated.shuffleMode != s.shuffleMode) await refreshQueue();
     notifyListeners();
   }
 
@@ -137,6 +147,9 @@ core.SettingsDto copySettings(
   bool? mono,
   String? repeat,
   bool? shuffle,
+  String? shuffleMode,
+  double? speed,
+  double? pitchSemitones,
 }) {
   return core.SettingsDto(
     crossfadeSecs: crossfadeSecs ?? s.crossfadeSecs,
@@ -149,5 +162,8 @@ core.SettingsDto copySettings(
     mono: mono ?? s.mono,
     repeat: repeat ?? s.repeat,
     shuffle: shuffle ?? s.shuffle,
+    shuffleMode: shuffleMode ?? s.shuffleMode,
+    speed: speed ?? s.speed,
+    pitchSemitones: pitchSemitones ?? s.pitchSemitones,
   );
 }

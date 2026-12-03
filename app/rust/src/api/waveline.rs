@@ -11,7 +11,7 @@ use waveline_core::api::CoreEvent;
 use waveline_core::dsp::biquad::FilterKind;
 use waveline_core::dsp::eq::{EqBand, EqMode, EqSettings};
 use waveline_core::dsp::gain::ReplayGainMode;
-use waveline_core::engine::{PlaybackState, PlayerEvent, RepeatMode, SleepTimer};
+use waveline_core::engine::{PlaybackState, PlayerEvent, RepeatMode, ShuffleMode, SleepTimer};
 use waveline_core::library::{self, AlbumSort, ArtistRole, ScanOptions, TagEdit, TagField};
 use waveline_core::Core;
 
@@ -188,6 +188,12 @@ pub struct SettingsDto {
     /// "off", "all", "one"
     pub repeat: String,
     pub shuffle: bool,
+    /// "tracks", "smart" (no same artist twice in a row), "albums"
+    pub shuffle_mode: String,
+    /// 0.5–2.0, pitch preserved.
+    pub speed: f32,
+    /// −12…+12 semitones.
+    pub pitch_semitones: f32,
 }
 
 pub struct EqBandDto {
@@ -293,6 +299,9 @@ pub fn event_stream(sink: StreamSink<EventDto>) -> anyhow::Result<()> {
                 PlayerEvent::OutputChanged { device, .. } => {
                     EventDto { message: device, ..EventDto::new("output_changed") }
                 }
+                PlayerEvent::Stopped { .. } => {
+                    EventDto { state: Some("stopped".into()), ..EventDto::new("state_changed") }
+                }
             },
             CoreEvent::ScanProgress { phase, done, total } => {
                 EventDto { message: Some(phase), done, total, ..EventDto::new("scan_progress") }
@@ -307,6 +316,9 @@ pub fn event_stream(sink: StreamSink<EventDto>) -> anyhow::Result<()> {
                 ..EventDto::new("scan_finished")
             },
             CoreEvent::PlayRecorded { .. } => EventDto::new("play_recorded"),
+            CoreEvent::JobProgress { job, done, total } => {
+                EventDto { message: Some(job), done, total, ..EventDto::new("job_progress") }
+            }
         };
         if sink.add(dto).is_err() {
             break;
@@ -689,6 +701,14 @@ pub fn get_settings() -> anyhow::Result<SettingsDto> {
         }
         .into(),
         shuffle: s.shuffle,
+        shuffle_mode: match s.shuffle_mode {
+            ShuffleMode::Tracks => "tracks",
+            ShuffleMode::Smart => "smart",
+            ShuffleMode::Albums => "albums",
+        }
+        .into(),
+        speed: s.speed,
+        pitch_semitones: s.pitch_semitones,
     })
 }
 
@@ -713,6 +733,13 @@ pub fn set_settings(settings: SettingsDto) -> anyhow::Result<()> {
             _ => RepeatMode::Off,
         };
         s.shuffle = settings.shuffle;
+        s.shuffle_mode = match settings.shuffle_mode.as_str() {
+            "tracks" => ShuffleMode::Tracks,
+            "albums" => ShuffleMode::Albums,
+            _ => ShuffleMode::Smart,
+        };
+        s.speed = settings.speed.clamp(0.5, 2.0);
+        s.pitch_semitones = settings.pitch_semitones.clamp(-12.0, 12.0);
     })?;
     Ok(())
 }
@@ -802,4 +829,151 @@ pub fn output_devices() -> Vec<String> {
 pub fn set_output_device(name: Option<String>) -> anyhow::Result<()> {
     core()?.player().set_device(name);
     Ok(())
+}
+
+// ----- EQ auto-switching ------------------------------------------------------------------------
+
+pub struct EqBindingDto {
+    /// Device name, genre, or album id (as text).
+    pub key: String,
+    pub preset: String,
+}
+
+pub struct EqProfilesDto {
+    pub devices: Vec<EqBindingDto>,
+    pub albums: Vec<EqBindingDto>,
+    pub genres: Vec<EqBindingDto>,
+}
+
+pub fn get_eq_profiles() -> anyhow::Result<EqProfilesDto> {
+    let p = core()?.eq_profiles()?;
+    let list = |m: Vec<(String, String)>| m.into_iter().map(|(key, preset)| EqBindingDto { key, preset }).collect();
+    Ok(EqProfilesDto {
+        devices: list(p.devices.into_iter().collect()),
+        albums: list(p.albums.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
+        genres: list(p.genres.into_iter().collect()),
+    })
+}
+
+pub fn set_eq_profiles(profiles: EqProfilesDto) -> anyhow::Result<()> {
+    let mut p = waveline_core::api::EqProfiles::default();
+    for b in profiles.devices {
+        p.devices.insert(b.key, b.preset);
+    }
+    for b in profiles.albums {
+        if let Ok(id) = b.key.parse::<i64>() {
+            p.albums.insert(id, b.preset);
+        }
+    }
+    for b in profiles.genres {
+        p.genres.insert(b.key, b.preset);
+    }
+    Ok(core()?.set_eq_profiles(&p)?)
+}
+
+/// Which EQ is in effect: "device", "track" (album/genre binding) or "default".
+#[frb(sync)]
+pub fn eq_source() -> String {
+    let Ok(c) = core() else { return "default".into() };
+    let s = c.status();
+    if s.settings.device_eq.is_some() {
+        return "device".into();
+    }
+    let per_track = s.queue_index.and_then(|i| c.player().queue().get(i).map(|q| q.eq.is_some())).unwrap_or(false);
+    if per_track { "track" } else { "default" }.into()
+}
+
+// ----- library tools ----------------------------------------------------------------------------
+
+pub struct LoudnessReportDto {
+    pub tracks_scanned: u32,
+    pub tags_written: u32,
+    pub failed: Vec<String>,
+}
+
+/// Measure loudness album by album (progress arrives as "job_progress" events with
+/// message "loudness").
+pub fn scan_loudness(only_missing: bool, write_tags: bool) -> anyhow::Result<LoudnessReportDto> {
+    let r = core()?.scan_loudness(only_missing, write_tags)?;
+    Ok(LoudnessReportDto {
+        tracks_scanned: r.tracks_scanned,
+        tags_written: r.tags_written,
+        failed: r.failed.into_iter().map(|(p, e)| format!("{}: {e}", p.display())).collect(),
+    })
+}
+
+pub struct FindingDto {
+    pub track: TrackDto,
+    pub detail: String,
+}
+
+/// Lossless files that look like lossy transcodes ("job_progress" message "quality").
+pub fn find_fake_lossless() -> anyhow::Result<Vec<FindingDto>> {
+    Ok(core()?
+        .find_fake_lossless()?
+        .into_iter()
+        .map(|f| FindingDto { track: f.track.into(), detail: f.detail })
+        .collect())
+}
+
+/// Decode every file and list damaged ones ("job_progress" message "verify").
+pub fn verify_library() -> anyhow::Result<Vec<FindingDto>> {
+    Ok(core()?.verify_library()?.into_iter().map(|f| FindingDto { track: f.track.into(), detail: f.detail }).collect())
+}
+
+pub struct MixedFormatDto {
+    pub album: AlbumDto,
+    pub formats: Vec<String>,
+}
+
+pub struct HealthDto {
+    pub albums_missing_artwork: Vec<AlbumDto>,
+    pub tracks_missing_tags: Vec<TrackDto>,
+    pub albums_missing_track_numbers: Vec<AlbumDto>,
+    pub albums_mixed_formats: Vec<MixedFormatDto>,
+    pub tracks_without_replaygain: u32,
+    pub duplicate_groups: u32,
+}
+
+pub fn health_report() -> anyhow::Result<HealthDto> {
+    let r = core()?.health_report()?;
+    Ok(HealthDto {
+        albums_missing_artwork: r.albums_missing_artwork.into_iter().map(AlbumDto::from).collect(),
+        tracks_missing_tags: tracks(r.tracks_missing_tags),
+        albums_missing_track_numbers: r.albums_missing_track_numbers.into_iter().map(AlbumDto::from).collect(),
+        albums_mixed_formats: r
+            .albums_mixed_formats
+            .into_iter()
+            .map(|(a, formats)| MixedFormatDto { album: a.into(), formats })
+            .collect(),
+        tracks_without_replaygain: r.tracks_without_replaygain,
+        duplicate_groups: r.duplicate_groups,
+    })
+}
+
+// ----- lyrics & desktop integration -------------------------------------------------------------
+
+/// Look up missing lyrics on LRCLIB (sends artist, title, album and duration). Off by default.
+pub fn set_online_lyrics(enabled: bool) -> anyhow::Result<()> {
+    Ok(core()?.set_online_lyrics(enabled)?)
+}
+
+pub fn get_online_lyrics() -> anyhow::Result<bool> {
+    Ok(core()?.online_lyrics()?)
+}
+
+/// Show the current synced-lyric line as the title in system media controls (car displays,
+/// watches, desktop widgets).
+pub fn set_lyrics_in_metadata(enabled: bool) -> anyhow::Result<()> {
+    Ok(core()?.set_lyrics_in_metadata(enabled)?)
+}
+
+pub fn get_lyrics_in_metadata() -> anyhow::Result<bool> {
+    Ok(core()?.lyrics_in_metadata()?)
+}
+
+/// Desktop (Linux, Windows): register with the system media controls. Mobile and macOS use
+/// audio_service instead. Errors are non-fatal (e.g. no D-Bus session).
+pub fn enable_media_controls() -> anyhow::Result<()> {
+    Ok(core()?.enable_media_controls(None)?)
 }

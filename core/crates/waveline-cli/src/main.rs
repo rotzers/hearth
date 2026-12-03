@@ -51,6 +51,12 @@ struct PlaybackArgs {
     /// Volume 0–1.
     #[arg(long, default_value_t = 1.0)]
     volume: f32,
+    /// Playback speed 0.5–2 (pitch kept).
+    #[arg(long, default_value_t = 1.0)]
+    speed: f32,
+    /// Pitch shift in semitones, −12…12.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pitch: f32,
 }
 
 #[derive(Subcommand)]
@@ -120,6 +126,8 @@ enum Cmd {
         #[arg(long)]
         write: bool,
     },
+    /// Check files: spectrum (lossless files converted from MP3/AAC) and a full decode (damage).
+    Check { files: Vec<PathBuf> },
     /// List output devices.
     Devices,
     /// List built-in EQ presets.
@@ -130,6 +138,8 @@ fn settings_from(o: &PlaybackArgs) -> Result<EngineSettings> {
     let mut s =
         EngineSettings { crossfade_secs: o.crossfade, volume: o.volume, shuffle: o.shuffle, ..Default::default() };
     s.repeat = if o.repeat { RepeatMode::All } else { RepeatMode::Off };
+    s.speed = o.speed.clamp(0.5, 2.0);
+    s.pitch_semitones = o.pitch.clamp(-12.0, 12.0);
     s.replay_gain.mode = match o.replaygain {
         Rg::Off => ReplayGainMode::Off,
         Rg::Track => ReplayGainMode::Track,
@@ -390,6 +400,34 @@ fn main() -> Result<()> {
                         .set(TagField::ReplayGainAlbumPeak, format!("{:.6}", i.album_peak.unwrap_or(0.0)));
                     library::tags::write(f, &edit)?;
                 }
+            }
+        }
+        Cmd::Check { files } => {
+            use waveline_core::analysis;
+            for f in &files {
+                let v = analysis::verify(f);
+                let decode = match (&v.error, v.ok) {
+                    (Some(e), _) => format!("ERROR {e}"),
+                    (None, true) => "decodes cleanly".into(),
+                    (None, false) => format!(
+                        "DAMAGED: {} bad packets, {:.2} s of {:.2} s",
+                        v.bad_packets,
+                        v.decoded_secs,
+                        v.expected_secs.unwrap_or(f64::NAN)
+                    ),
+                };
+                let spectrum = match analysis::spectrum(f) {
+                    Ok(r) if r.suspect_transcode => {
+                        format!(
+                            "LIKELY TRANSCODE: cut off at {:.1} kHz ({:.0} dB cliff)",
+                            r.cutoff_hz / 1000.0,
+                            r.cliff_db
+                        )
+                    }
+                    Ok(r) => format!("{:?}, content to {:.1} kHz", r.bandwidth, r.cutoff_hz / 1000.0),
+                    Err(e) => format!("spectrum failed: {e}"),
+                };
+                println!("{}\n  {decode}\n  {spectrum}", f.display());
             }
         }
         Cmd::Devices => {

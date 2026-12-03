@@ -6,6 +6,7 @@ import '../controller.dart';
 import '../rust/api/waveline.dart' as core;
 import '../theme.dart';
 import 'equalizer.dart';
+import 'tools.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -16,11 +17,15 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   core.ScanOptionsDto? _scan;
+  bool _onlineLyrics = false;
+  bool _lyricsInMeta = false;
 
   @override
   void initState() {
     super.initState();
     core.getScanOptions().then((o) => setState(() => _scan = o));
+    core.getOnlineLyrics().then((v) => setState(() => _onlineLyrics = v));
+    core.getLyricsInMetadata().then((v) => setState(() => _lyricsInMeta = v));
   }
 
   Future<void> _saveScan(core.ScanOptionsDto o, {bool rescan = true}) async {
@@ -101,6 +106,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             ListTile(leading: const Icon(Icons.refresh), title: const Text('Rescan library'), onTap: core.scanLibrary),
             ListTile(
+              leading: const Icon(Icons.health_and_safety_outlined),
+              title: const Text('Library tools'),
+              subtitle: const Text('Health report, loudness scan, fake-lossless and damaged-file checks'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ToolsScreen())),
+            ),
+            ListTile(
               leading: const Icon(Icons.backup_outlined),
               title: const Text('Back up library'),
               subtitle: const Text('Play history, ratings, playlists, EQ presets and settings in one file'),
@@ -167,7 +178,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: s.mono,
               onChanged: (v) => c.updateSettings((x) => copySettings(x, mono: v)),
             ),
+            ListTile(
+              title: const Text('Shuffle style'),
+              trailing: DropdownButton<String>(
+                value: s.shuffleMode,
+                onChanged: (v) => c.updateSettings((x) => copySettings(x, shuffleMode: v)),
+                items: const [
+                  DropdownMenuItem(value: 'smart', child: Text('Smart (spread artists)')),
+                  DropdownMenuItem(value: 'tracks', child: Text('Truly random')),
+                  DropdownMenuItem(value: 'albums', child: Text('Whole albums')),
+                ],
+              ),
+            ),
+            ListTile(
+              title: Text('Speed ${s.speed.toStringAsFixed(2)}×'),
+              subtitle: Slider(
+                min: 0.5,
+                max: 2,
+                divisions: 30,
+                value: s.speed.clamp(0.5, 2.0),
+                onChanged: (v) => c.updateSettings((x) => copySettings(x, speed: v)),
+              ),
+              trailing: s.speed == 1 ? null : IconButton(
+                tooltip: 'Reset',
+                icon: const Icon(Icons.restart_alt),
+                onPressed: () => c.updateSettings((x) => copySettings(x, speed: 1)),
+              ),
+            ),
+            ListTile(
+              title: Text('Pitch ${s.pitchSemitones == 0 ? 'unchanged' : '${s.pitchSemitones > 0 ? '+' : ''}${s.pitchSemitones.round()} semitones'}'),
+              subtitle: Slider(
+                min: -12,
+                max: 12,
+                divisions: 24,
+                value: s.pitchSemitones.clamp(-12.0, 12.0),
+                onChanged: (v) => c.updateSettings((x) => copySettings(x, pitchSemitones: v)),
+              ),
+            ),
           ],
+          _Header('Lyrics', t),
+          SwitchListTile(
+            title: const Text('Find lyrics online'),
+            subtitle: const Text('Asks LRCLIB for missing lyrics. Sends artist, title, album and length; results are cached'),
+            value: _onlineLyrics,
+            onChanged: (v) async {
+              await core.setOnlineLyrics(enabled: v);
+              setState(() => _onlineLyrics = v);
+            },
+          ),
+          SwitchListTile(
+            title: const Text('Lyrics on car and lock-screen displays'),
+            subtitle: const Text('Shows the current line as the track title in system media controls'),
+            value: _lyricsInMeta,
+            onChanged: (v) async {
+              await core.setLyricsInMetadata(enabled: v);
+              setState(() => _lyricsInMeta = v);
+            },
+          ),
           _Header('Appearance', t),
           ListTile(
             title: const Text('Theme'),

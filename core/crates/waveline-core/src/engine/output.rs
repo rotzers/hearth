@@ -11,6 +11,7 @@ use std::time::Duration;
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::decode::AudioFormat;
+#[cfg_attr(not(feature = "output-cpal"), allow(unused_imports))]
 use crate::error::{Error, Result};
 
 /// State shared between the producer thread and the device callback.

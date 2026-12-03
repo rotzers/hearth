@@ -208,7 +208,7 @@ fn library_loudness_scan_writes_values_and_tags() {
     let gain = t.replay_gain.track_gain_db.expect("gain stored");
     // A 0.125-amplitude sine is about −21 LUFS → roughly +3 dB to reach −18 LUFS.
     assert!((0.0..6.0).contains(&gain), "gain {gain}");
-    assert_eq!(t.replay_gain.album_gain_db.is_some(), true);
+    assert!(t.replay_gain.album_gain_db.is_some());
     // Written into the file too.
     let tags = waveline_core::library::tags::read(&music.join("a.flac"), &Default::default()).unwrap();
     assert!((tags.replay_gain.track_gain_db.unwrap() - gain).abs() < 0.01);
