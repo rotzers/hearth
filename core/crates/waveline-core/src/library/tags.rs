@@ -346,7 +346,16 @@ pub fn write(path: &Path, edit: &TagEdit) -> Result<()> {
     }
     let tag = file.primary_tag_mut().ok_or_else(|| Error::Other("no writable tag".into()))?;
     for (field, value) in &edit.fields {
-        let key = field.key();
+        let mut key = field.key();
+        if *field == TagField::Lyrics {
+            // ID3v2 has no generic lyrics item: USLT is `UnsyncLyrics` in lofty, and it is where
+            // other players store LRC text as well.
+            tag.remove_key(ItemKey::Lyrics);
+            tag.remove_key(ItemKey::UnsyncLyrics);
+            if tag_type == lofty::tag::TagType::Id3v2 {
+                key = ItemKey::UnsyncLyrics;
+            }
+        }
         tag.remove_key(key);
         if let Some(v) = value.as_ref().filter(|v| !v.is_empty()) {
             tag.insert_text(key, v.clone());

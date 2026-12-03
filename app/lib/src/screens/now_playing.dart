@@ -5,6 +5,7 @@ import '../controller.dart';
 import '../rust/api/waveline.dart' as core;
 import '../widgets/common.dart';
 import 'equalizer.dart';
+import 'lyrics_editor.dart';
 
 class NowPlayingScreen extends StatefulWidget {
   const NowPlayingScreen({super.key});
@@ -16,6 +17,16 @@ class NowPlayingScreen extends StatefulWidget {
 class _NowPlayingScreenState extends State<NowPlayingScreen> {
   bool _showLyrics = false;
   double? _dragging;
+  int _lyricsVersion = 0;
+
+  Future<void> _editLyrics(BuildContext context, core.QueueEntryDto cur, double? duration) async {
+    final id = cur.trackId;
+    if (id == null) return;
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => LyricsEditorScreen(trackId: id, title: cur.title, durationSecs: duration),
+    ));
+    if (saved == true) setState(() => _lyricsVersion++);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +51,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 selectedIcon: const Icon(Icons.lyrics),
                 onPressed: () => setState(() => _showLyrics = !_showLyrics),
               ),
+              if (_showLyrics && cur?.trackId != null)
+                IconButton(
+                  tooltip: 'Edit lyrics',
+                  icon: const Icon(Icons.edit_note),
+                  onPressed: () => _editLyrics(context, cur!, s.durationSecs),
+                ),
               IconButton(
                 tooltip: 'Equalizer',
                 icon: const Icon(Icons.equalizer),
@@ -61,7 +78,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     child: AspectRatio(
                       aspectRatio: 1,
                       child: _showLyrics && s.trackId != null
-                          ? LyricsView(trackId: s.trackId!, position: s.positionSecs, onSeek: c.seek)
+                          ? LyricsView(
+                              key: ValueKey(_lyricsVersion),
+                              trackId: s.trackId!,
+                              position: s.positionSecs,
+                              onSeek: c.seek,
+                            )
                           : Artwork(trackId: cur.trackId, bytes: c.artwork, radius: 16),
                     ),
                   );

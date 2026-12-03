@@ -37,6 +37,15 @@ fn bookmark_min(lib: &Library) -> f64 {
 }
 
 /// Events for the UI: player events plus library notifications.
+/// Where edited lyrics are saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LyricsTarget {
+    /// `song.lrc` next to `song.flac`: works for every format, travels with the folder.
+    Sidecar,
+    /// Inside the file's tags: travels with the file.
+    Embedded,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum CoreEvent {
@@ -403,6 +412,43 @@ impl Core {
         }
     }
 
+    /// Save edited lyrics (LRC or plain text) for a track.
+    ///
+    /// `Sidecar` writes `<file>.lrc` next to the audio (atomic replace). `Embedded` writes the
+    /// file's lyrics tag; an existing sidecar would hide it, so it is renamed to `.lrc.bak`
+    /// rather than deleted. Empty text removes the lyrics from that place (a removed sidecar is
+    /// also kept as `.lrc.bak`). Returns where the lyrics will now be read from.
+    pub fn save_lyrics(&self, track_id: i64, text: &str, target: LyricsTarget) -> Result<Option<Lyrics>> {
+        let track = self.library.lock().track(track_id)?.ok_or_else(|| Error::Other("no such track".into()))?;
+        let path = track.path.clone();
+        let sidecar = path.with_extension("lrc");
+        let backup = path.with_extension("lrc.bak");
+        let text = text.trim();
+        match target {
+            LyricsTarget::Sidecar => {
+                if text.is_empty() {
+                    if sidecar.exists() {
+                        std::fs::rename(&sidecar, &backup)?;
+                    }
+                } else {
+                    let tmp = path.with_extension("lrc.tmp");
+                    std::fs::write(&tmp, format!("{text}\n"))?;
+                    std::fs::rename(&tmp, &sidecar)?;
+                }
+            }
+            LyricsTarget::Embedded => {
+                let edit = TagEdit::default().set(library::TagField::Lyrics, text);
+                self.edit_tags(std::slice::from_ref(&path), &edit)?;
+                if sidecar.exists() {
+                    std::fs::rename(&sidecar, &backup)?;
+                }
+            }
+        }
+        crate::lyrics_online::LyricsClient::new(String::new(), self.data_dir.join("lyrics"))
+            .forget(&track_id.to_string());
+        Ok(lyrics::for_file(&path))
+    }
+
     /// Allow looking up lyrics on LRCLIB (sends artist, title, album and duration).
     pub fn set_online_lyrics(&self, enabled: bool) -> Result<()> {
         self.library.lock().set_json(KEY_ONLINE_LYRICS, &enabled)
@@ -410,14 +456,6 @@ impl Core {
 
     pub fn online_lyrics(&self) -> Result<bool> {
         Ok(self.library.lock().get_json(KEY_ONLINE_LYRICS)?.unwrap_or(false))
-    }
-
-    /// Save edited synced lyrics as a sidecar `.lrc` next to the file.
-    pub fn save_lyrics(&self, track_id: i64, lines: &[lyrics::LyricLine]) -> Result<PathBuf> {
-        let t = self.library.lock().track(track_id)?.ok_or_else(|| Error::Other("unknown track".into()))?;
-        let path = t.path.with_extension("lrc");
-        std::fs::write(&path, lyrics::to_lrc(lines))?;
-        Ok(path)
     }
 
     pub fn import_m3u(&self, path: &Path, name: Option<&str>) -> Result<i64> {

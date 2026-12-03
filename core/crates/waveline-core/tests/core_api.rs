@@ -218,3 +218,70 @@ fn library_loudness_scan_writes_values_and_tags() {
     drop(core);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn saving_lyrics_to_sidecar_and_tags() {
+    use waveline_core::api::LyricsTarget;
+    if !have_ffmpeg() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("waveline-core-lrc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let music = dir.join("music");
+    let song = music.join("a.flac");
+    tone(&song, "One", 1);
+    let core = Core::open_with(
+        dir.join("data"),
+        Some(Backend::Null { format: AudioFormat { sample_rate: 44_100, channels: 2 }, realtime: false }),
+    )
+    .unwrap();
+    let mut opts = ScanOptions::new(vec![music.clone()]);
+    opts.min_duration_secs = 0.0;
+    core.set_scan_options(&opts).unwrap();
+    core.scan().unwrap();
+    let id = core.with_library(|l| l.track_by_path(&song)).unwrap().unwrap().id;
+    assert!(core.lyrics(id).unwrap().is_none());
+
+    // Sidecar.
+    let l = core.save_lyrics(id, "[00:00.50]Hello\n[00:01.00]World", LyricsTarget::Sidecar).unwrap().unwrap();
+    assert_eq!((l.source.as_str(), l.lines.len()), ("sidecar", 2));
+    assert!(song.with_extension("lrc").exists());
+
+    // Embedded: the sidecar would hide it, so it is set aside (not deleted).
+    let l = core.save_lyrics(id, "[00:00.25]Tagged", LyricsTarget::Embedded).unwrap().unwrap();
+    assert_eq!(l.source, "embedded");
+    assert_eq!(l.lines[0].text, "Tagged");
+    assert!(!song.with_extension("lrc").exists());
+    assert!(song.with_extension("lrc.bak").exists());
+    let t = core.with_library(|l| l.track(id)).unwrap().unwrap();
+    assert!(t.has_lyrics, "library flag refreshed");
+    // Audio untouched by the tag write.
+    assert!(waveline_core::analysis::verify(&song).ok);
+
+    // Empty text removes them.
+    assert!(core.save_lyrics(id, "  ", LyricsTarget::Embedded).unwrap().is_none());
+    assert!(core.lyrics(id).unwrap().is_none());
+
+    // Every tag system: ID3 (USLT), MP4 (©lyr), Vorbis comments in Ogg.
+    for (ext, codec) in [("mp3", "libmp3lame"), ("m4a", "aac"), ("opus", "libopus")] {
+        let f = music.join(format!("x.{ext}"));
+        let out = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=1.5"])
+            .args(["-metadata", "title=X", "-metadata", "artist=Tester", "-c:a", codec])
+            .arg(&f)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{ext}");
+    }
+    core.scan().unwrap();
+    for ext in ["mp3", "m4a", "opus"] {
+        let f = music.join(format!("x.{ext}"));
+        let id = core.with_library(|l| l.track_by_path(&f)).unwrap().unwrap().id;
+        let text = format!("[00:00.40]Line in {ext}");
+        let l = core.save_lyrics(id, &text, LyricsTarget::Embedded).unwrap();
+        let l = l.unwrap_or_else(|| panic!("{ext}: lyrics not read back"));
+        assert_eq!((l.source.as_str(), l.lines[0].text.as_str()), ("embedded", format!("Line in {ext}").as_str()));
+        assert!(waveline_core::analysis::verify(&f).ok, "{ext} still decodes");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

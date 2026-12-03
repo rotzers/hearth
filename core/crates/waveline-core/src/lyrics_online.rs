@@ -54,6 +54,14 @@ impl LyricsClient {
     }
 
     /// Cached result only; never touches the network.
+    /// Drop the cached result (after the user edits the lyrics or wants a fresh lookup).
+    pub fn forget(&self, key: &str) {
+        let (a, b, c) = self.cache_paths(key);
+        for p in [a, b, c] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
     pub fn cached(&self, key: &str) -> Option<Lyrics> {
         let (lrc, txt, _) = self.cache_paths(key);
         for p in [lrc, txt] {

@@ -224,6 +224,19 @@ pub struct LyricsDto {
     pub synced: bool,
     pub lines: Vec<LyricLineDto>,
     pub plain: Option<String>,
+    /// "sidecar", "embedded" or "lrclib".
+    pub source: String,
+}
+
+impl From<waveline_core::lyrics::Lyrics> for LyricsDto {
+    fn from(l: waveline_core::lyrics::Lyrics) -> Self {
+        Self {
+            synced: l.is_synced(),
+            lines: l.lines.into_iter().map(|x| LyricLineDto { time_secs: x.time_secs, text: x.text }).collect(),
+            plain: l.plain,
+            source: l.source,
+        }
+    }
 }
 
 pub struct ScanOptionsDto {
@@ -514,11 +527,51 @@ pub fn artwork(track_id: i64) -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 pub fn lyrics(track_id: i64) -> anyhow::Result<Option<LyricsDto>> {
-    Ok(core()?.lyrics(track_id)?.map(|l| LyricsDto {
-        synced: l.is_synced(),
-        lines: l.lines.into_iter().map(|x| LyricLineDto { time_secs: x.time_secs, text: x.text }).collect(),
-        plain: l.plain,
-    }))
+    Ok(core()?.lyrics(track_id)?.map(LyricsDto::from))
+}
+
+// ----- lyrics editor ----------------------------------------------------------------------------
+
+/// Save edited lyrics. `target`: "sidecar" (song.lrc next to the file) or "embedded" (file
+/// tags; an existing sidecar is renamed to .lrc.bak so it doesn't hide them). Empty text
+/// removes them. Returns what will be shown from now on.
+pub fn save_lyrics(track_id: i64, text: String, target: String) -> anyhow::Result<Option<LyricsDto>> {
+    let target = match target.as_str() {
+        "embedded" => waveline_core::api::LyricsTarget::Embedded,
+        _ => waveline_core::api::LyricsTarget::Sidecar,
+    };
+    Ok(core()?.save_lyrics(track_id, &text, target)?.map(LyricsDto::from))
+}
+
+fn core_lines(lines: &[LyricLineDto]) -> Vec<waveline_core::lyrics::LyricLine> {
+    lines
+        .iter()
+        .map(|l| waveline_core::lyrics::LyricLine { time_secs: l.time_secs, text: l.text.clone(), words: vec![] })
+        .collect()
+}
+
+/// Lines → LRC text, with timestamps formatted the way every player reads them.
+#[frb(sync)]
+pub fn lines_to_lrc(lines: Vec<LyricLineDto>) -> String {
+    waveline_core::lyrics::to_lrc(&core_lines(&lines))
+}
+
+/// Parse LRC (or plain) text as the player would.
+#[frb(sync)]
+pub fn parse_lyrics(text: String) -> LyricsDto {
+    waveline_core::lyrics::parse_lrc(&text).into()
+}
+
+/// "[mm:ss.xx]" for a time.
+#[frb(sync)]
+pub fn lrc_timestamp(secs: f64) -> String {
+    waveline_core::lyrics::format_timestamp(secs)
+}
+
+/// Problems that would make synced lyrics look wrong (lines out of order, past the end).
+#[frb(sync)]
+pub fn check_lyrics_timing(lines: Vec<LyricLineDto>, duration_secs: Option<f64>) -> Vec<String> {
+    waveline_core::lyrics::check_timing(&core_lines(&lines), duration_secs)
 }
 
 pub fn set_favourite(track_id: i64, favourite: bool) -> anyhow::Result<()> {
