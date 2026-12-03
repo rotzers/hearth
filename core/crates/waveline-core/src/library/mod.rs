@@ -7,6 +7,7 @@ pub mod features;
 pub mod m3u;
 pub mod rules;
 pub mod scan;
+pub mod sync;
 pub mod tags;
 
 pub use classical::Work;

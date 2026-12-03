@@ -34,6 +34,8 @@ pub const DEFAULT_PORT: u16 = 8765;
 const MAX_FAILURES: u32 = 5;
 const LOCKOUT: Duration = Duration::from_secs(60);
 const MAX_BODY: u64 = 64 * 1024;
+/// A whole library's history (hundreds of thousands of plays) fits comfortably.
+const MAX_SYNC_BODY: u64 = 256 * 1024 * 1024;
 
 const PAGE: &str = include_str!("remote/index.html");
 const SCRIPT: &str = include_str!("remote/app.js");
@@ -108,14 +110,18 @@ struct Auth {
     locked_until: Option<Instant>,
 }
 
+/// Called after another device pushed its data here (the app refreshes its views).
+pub type OnSync = Arc<dyn Fn(&str, &crate::library::sync::SyncReport) + Send + Sync>;
+
 struct Ctx {
     player: Arc<Player>,
     library: Arc<Mutex<Library>>,
     auth: Mutex<Auth>,
+    on_sync: OnSync,
 }
 
 /// Start serving on `port` (0 = any free port) on all interfaces.
-pub fn start(player: Arc<Player>, library: Arc<Mutex<Library>>, port: u16) -> Result<RemoteHandle> {
+pub fn start(player: Arc<Player>, library: Arc<Mutex<Library>>, port: u16, on_sync: OnSync) -> Result<RemoteHandle> {
     let server = Server::http(SocketAddr::from(([0, 0, 0, 0], port)))
         .map_err(|e| Error::Other(format!("can't listen on port {port}: {e}")))?;
     let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
@@ -130,6 +136,7 @@ pub fn start(player: Arc<Player>, library: Arc<Mutex<Library>>, port: u16) -> Re
         player,
         library,
         auth: Mutex::new(Auth { pin, tokens: HashSet::new(), failures: 0, locked_until: None }),
+        on_sync,
     });
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
@@ -330,6 +337,43 @@ fn handle(ctx: &Ctx, mut req: Request) {
                 Err(e) => json_response(500, json!({"error": e.to_string()})),
             }
         }
+        // Device sync: the other device pulls our data, then pushes its own.
+        (Method::Get, "/api/sync") => {
+            let since = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("since="))
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0);
+            match ctx.library.lock().export_sync(since) {
+                Ok(b) => match serde_json::to_vec(&b) {
+                    Ok(bytes) => security_headers(
+                        Response::from_data(bytes).with_header(header("Content-Type", "application/json")),
+                    ),
+                    Err(e) => json_response(500, json!({"error": e.to_string()})),
+                },
+                Err(e) => json_response(500, json!({"error": e.to_string()})),
+            }
+        }
+        (Method::Post, "/api/sync") => {
+            let mut body = Vec::new();
+            if req.as_reader().take(MAX_SYNC_BODY).read_to_end(&mut body).is_err() {
+                let _ = req.respond(json_response(400, json!({"error": "could not read body"})));
+                return;
+            }
+            match serde_json::from_slice::<crate::library::sync::SyncBundle>(&body) {
+                Ok(bundle) => {
+                    let result = ctx.library.lock().import_sync(&bundle);
+                    match result {
+                        Ok(report) => {
+                            (ctx.on_sync)(&bundle.device_name, &report);
+                            json_response(200, serde_json::to_value(&report).unwrap_or(Value::Null))
+                        }
+                        Err(e) => json_response(400, json!({"error": e.to_string()})),
+                    }
+                }
+                Err(e) => json_response(400, json!({"error": format!("not a sync bundle: {e}")})),
+            }
+        }
         (Method::Post, "/api/command") => {
             let body = read_json(&mut req).unwrap_or(Value::Null);
             match body["cmd"].as_str().unwrap_or("") {
@@ -375,6 +419,107 @@ fn handle(ctx: &Ctx, mut req: Request) {
         _ => json_response(404, json!({"error": "not found"})),
     };
     let _ = req.respond(response);
+}
+
+/// Result of syncing with another device over the LAN.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PeerSyncReport {
+    pub device_name: String,
+    /// What changed here.
+    pub received: crate::library::sync::SyncReport,
+    /// What changed there.
+    pub sent: crate::library::sync::SyncReport,
+}
+
+/// Client side of device sync: log in to `url` (another Waveline's remote) with its PIN, merge
+/// its data here, then send ours. Only plays newer than the last sync with that device travel.
+pub fn sync_with(library: &Mutex<Library>, url: &str, pin: &str) -> Result<PeerSyncReport> {
+    use crate::library::sync::{SyncBundle, SyncReport};
+    let base = url.trim().trim_end_matches('/');
+    let base = if base.starts_with("http://") || base.starts_with("https://") {
+        base.to_string()
+    } else {
+        format!("http://{base}")
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(300)))
+        .build()
+        .into();
+    let err = |e: ureq::Error| Error::Other(format!("can't reach {base}: {e}"));
+    let fail = |status: u16, body: String| -> Error {
+        let msg = serde_json::from_str::<Value>(&body)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(String::from))
+            .unwrap_or(body);
+        Error::Other(format!("{base} said {status}: {msg}"))
+    };
+
+    // Log in.
+    let mut r = agent
+        .post(format!("{base}/api/login"))
+        .header("X-Waveline", "1")
+        .send_json(json!({ "pin": pin.trim() }))
+        .map_err(err)?;
+    if r.status() != 200 {
+        let status = r.status().as_u16();
+        return Err(fail(status, r.body_mut().read_to_string().unwrap_or_default()));
+    }
+    let cookie = r
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .map(String::from)
+        .ok_or_else(|| Error::Other("login gave no session".into()))?;
+
+    // Pull theirs. Their device id is only known from the bundle, so the first sync with a
+    // device asks for everything.
+    let known_peer = library.lock().get_setting(&format!("sync_peer:{base}"))?;
+    let (recv_since, _) = match &known_peer {
+        Some(id) => library.lock().sync_cursors(id)?,
+        None => (0, 0),
+    };
+    let mut r =
+        agent.get(format!("{base}/api/sync?since={recv_since}")).header("Cookie", &cookie).call().map_err(err)?;
+    if r.status() != 200 {
+        let status = r.status().as_u16();
+        return Err(fail(status, r.body_mut().read_to_string().unwrap_or_default()));
+    }
+    let theirs: SyncBundle = r
+        .body_mut()
+        .with_config()
+        .limit(MAX_SYNC_BODY)
+        .read_json()
+        .map_err(|e| Error::Other(format!("bad sync data from {base}: {e}")))?;
+    let peer = theirs.device_id.clone();
+    let (_, sent_since) = library.lock().sync_cursors(&peer)?;
+    let (received, ours) = {
+        let mut lib = library.lock();
+        let received = lib.import_sync(&theirs)?;
+        (received, lib.export_sync(sent_since)?)
+    };
+
+    // Push ours.
+    let mut r = agent
+        .post(format!("{base}/api/sync"))
+        .header("X-Waveline", "1")
+        .header("Cookie", &cookie)
+        .send_json(&ours)
+        .map_err(err)?;
+    let status = r.status().as_u16();
+    let body = r.body_mut().read_to_string().unwrap_or_default();
+    if status != 200 {
+        return Err(fail(status, body));
+    }
+    let sent: SyncReport =
+        serde_json::from_str(&body).map_err(|e| Error::Other(format!("bad reply from {base}: {e}")))?;
+
+    let lib = library.lock();
+    lib.set_sync_cursors(&peer, theirs.plays_through, ours.plays_through)?;
+    lib.set_setting(&format!("sync_peer:{base}"), &peer)?;
+    Ok(PeerSyncReport { device_name: theirs.device_name, received, sent })
 }
 
 fn percent_decode(s: &str) -> String {

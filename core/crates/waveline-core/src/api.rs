@@ -70,6 +70,11 @@ pub enum CoreEvent {
         done: u32,
         total: u32,
     },
+    /// Data from another device was merged (play counts, ratings, playlists may have changed).
+    Synced {
+        device_name: String,
+        report: library::sync::SyncReport,
+    },
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -597,6 +602,104 @@ impl Core {
         Ok(report)
     }
 
+    // ----- sync between devices -----------------------------------------------------------------
+
+    pub fn device_name(&self) -> Result<String> {
+        self.library.lock().device_name()
+    }
+
+    pub fn set_device_name(&self, name: &str) -> Result<()> {
+        self.library.lock().set_device_name(name)
+    }
+
+    /// Write everything another device needs to a file (to carry over by hand).
+    pub fn export_sync_file(&self, path: &Path) -> Result<()> {
+        let bundle = self.library.lock().export_sync(0)?;
+        write_json_atomic(path, &bundle)
+    }
+
+    /// Merge a file written by [`Core::export_sync_file`] on another device.
+    pub fn import_sync_file(&self, path: &Path) -> Result<library::sync::SyncReport> {
+        let bundle: library::sync::SyncBundle = read_json(path)?;
+        let report = self.library.lock().import_sync(&bundle)?;
+        self.synced(&bundle.device_name, &report);
+        Ok(report)
+    }
+
+    /// Sync through a shared folder (Syncthing, Nextcloud, Dropbox, a USB stick…): writes this
+    /// device's file there and merges every other device's file that changed since last time.
+    /// Run it on each device whenever convenient; the order doesn't matter.
+    pub fn sync_folder(&self, dir: &Path) -> Result<Vec<(String, library::sync::SyncReport)>> {
+        std::fs::create_dir_all(dir)?;
+        let me = self.library.lock().device_id()?;
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            let Some(peer) = name.strip_suffix(".waveline-sync.json") else { continue };
+            if peer == me {
+                continue;
+            }
+            // Skip files unchanged since we last merged them (cheap check before parsing).
+            let modified = std::fs::metadata(&path)?
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let key = format!("sync_folder_seen:{peer}");
+            let seen: i64 = self.library.lock().get_setting(&key)?.and_then(|v| v.parse().ok()).unwrap_or(-1);
+            if modified == seen {
+                continue;
+            }
+            let bundle: library::sync::SyncBundle = match read_json(&path) {
+                Ok(b) => b,
+                Err(e) => {
+                    // Half-synced by the file sync tool, or from a newer version: try next time.
+                    log::warn!("sync folder: skipping {}: {e}", path.display());
+                    continue;
+                }
+            };
+            let report = {
+                let mut lib = self.library.lock();
+                let r = lib.import_sync(&bundle)?;
+                lib.set_setting(&key, &modified.to_string())?;
+                r
+            };
+            self.synced(&bundle.device_name, &report);
+            out.push((bundle.device_name, report));
+        }
+        // Ours goes last, so it already includes what we just merged (other devices pick up
+        // each other's changes through us too).
+        let bundle = self.library.lock().export_sync(0)?;
+        // Rewrite our file only when its content changed, so other devices (and the file sync
+        // tool) don't redo work for nothing.
+        let own = dir.join(format!("{me}.waveline-sync.json"));
+        let unchanged = read_json::<library::sync::SyncBundle>(&own)
+            .map(|old| library::sync::SyncBundle { created_at: old.created_at, ..bundle.clone() } == old)
+            .unwrap_or(false);
+        if !unchanged {
+            write_json_atomic(&own, &bundle)?;
+        }
+        Ok(out)
+    }
+
+    /// Sync directly with another device on the LAN that has Remote control turned on (its
+    /// address and PIN are shown there). Both devices end up with everything.
+    #[cfg(feature = "remote")]
+    pub fn sync_with_device(&self, url: &str, pin: &str) -> Result<PeerSyncReport> {
+        let r = crate::remote::sync_with(&self.library, url, pin)?;
+        self.synced(&r.device_name, &r.received);
+        Ok(r)
+    }
+
+    fn synced(&self, device_name: &str, report: &library::sync::SyncReport) {
+        if report.changed() {
+            let _ =
+                self.events_tx.send(CoreEvent::Synced { device_name: device_name.to_string(), report: report.clone() });
+        }
+    }
+
     // ----- LAN remote --------------------------------------------------------------------------
 
     /// Start the browser remote on `port` (0 = any free port) with a fresh PIN. Restarting
@@ -605,7 +708,13 @@ impl Core {
     pub fn start_remote(&self, port: u16) -> Result<crate::remote::RemoteInfo> {
         let mut slot = self.remote.lock();
         *slot = None; // stop the old one first so the port is free
-        let handle = crate::remote::start(self.player.clone(), self.library.clone(), port)?;
+        let tx = self.events_tx.clone();
+        let on_sync: crate::remote::OnSync = std::sync::Arc::new(move |name, report| {
+            if report.changed() {
+                let _ = tx.send(CoreEvent::Synced { device_name: name.to_string(), report: report.clone() });
+            }
+        });
+        let handle = crate::remote::start(self.player.clone(), self.library.clone(), port, on_sync)?;
         let info = handle.info().clone();
         *slot = Some(handle);
         Ok(info)
@@ -1013,4 +1122,24 @@ pub(crate) fn queue_items_for(lib: &Library, tracks: &[Track]) -> Vec<QueueItem>
             q
         })
         .collect()
+}
+
+#[cfg(feature = "remote")]
+pub use crate::remote::PeerSyncReport;
+
+fn write_json_atomic<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    {
+        let f = std::fs::File::create(&tmp)?;
+        let mut w = std::io::BufWriter::new(f);
+        serde_json::to_writer(&mut w, value).map_err(|e| Error::Other(e.to_string()))?;
+        std::io::Write::flush(&mut w)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let f = std::fs::File::open(path)?;
+    serde_json::from_reader(std::io::BufReader::new(f)).map_err(|e| Error::Other(format!("{}: {e}", path.display())))
 }

@@ -249,7 +249,7 @@ fn main() -> Result<()> {
             let _remote = match remote {
                 Some(port) => {
                     let lib = std::sync::Arc::new(parking_lot::Mutex::new(Library::open_in_memory()?));
-                    let h = waveline_core::remote::start(player.clone(), lib, port)?;
+                    let h = waveline_core::remote::start(player.clone(), lib, port, std::sync::Arc::new(|_, _| {}))?;
                     let info = h.info();
                     eprintln!("Remote: {}  PIN {}", info.urls.join("  or  "), info.pin);
                     Some(h)

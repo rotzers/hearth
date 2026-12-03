@@ -342,6 +342,7 @@ pub fn event_stream(sink: StreamSink<EventDto>) -> anyhow::Result<()> {
                 ..EventDto::new("scan_finished")
             },
             CoreEvent::PlayRecorded { .. } => EventDto::new("play_recorded"),
+            CoreEvent::Synced { device_name, .. } => EventDto { message: Some(device_name), ..EventDto::new("synced") },
             CoreEvent::JobProgress { job, done, total } => {
                 EventDto { message: Some(job), done, total, ..EventDto::new("job_progress") }
             }
@@ -1193,4 +1194,70 @@ pub fn get_bookmark_min_secs() -> anyhow::Result<f64> {
 
 pub fn set_bookmark_min_secs(secs: f64) -> anyhow::Result<()> {
     Ok(core()?.set_bookmark_min_secs(secs)?)
+}
+
+// ----- sync between devices ---------------------------------------------------------------------
+
+pub struct SyncReportDto {
+    pub plays_added: u32,
+    pub plays_unmatched: u32,
+    pub marks_updated: u32,
+    pub bookmarks_updated: u32,
+    pub playlists_added: u32,
+    pub playlists_updated: u32,
+    pub playlists_deleted: u32,
+}
+
+impl From<library::sync::SyncReport> for SyncReportDto {
+    fn from(r: library::sync::SyncReport) -> Self {
+        Self {
+            plays_added: r.plays_added,
+            plays_unmatched: r.plays_unmatched,
+            marks_updated: r.marks_updated,
+            bookmarks_updated: r.bookmarks_updated,
+            playlists_added: r.playlists_added,
+            playlists_updated: r.playlists_updated,
+            playlists_deleted: r.playlists_deleted,
+        }
+    }
+}
+
+pub struct DeviceSyncDto {
+    pub device_name: String,
+    /// What changed here.
+    pub received: SyncReportDto,
+    /// What changed on the other device (LAN sync only).
+    pub sent: Option<SyncReportDto>,
+}
+
+pub fn get_device_name() -> anyhow::Result<String> {
+    Ok(core()?.device_name()?)
+}
+
+pub fn set_device_name(name: String) -> anyhow::Result<()> {
+    Ok(core()?.set_device_name(&name)?)
+}
+
+/// Sync through a shared folder (Syncthing, Nextcloud, a USB stick…). One entry per other
+/// device whose file was read.
+pub fn sync_folder(dir: String) -> anyhow::Result<Vec<DeviceSyncDto>> {
+    Ok(core()?
+        .sync_folder(std::path::Path::new(&dir))?
+        .into_iter()
+        .map(|(device_name, r)| DeviceSyncDto { device_name, received: r.into(), sent: None })
+        .collect())
+}
+
+/// Sync with another Waveline on the LAN that has Remote control on (its address and PIN).
+pub fn sync_with_device(url: String, pin: String) -> anyhow::Result<DeviceSyncDto> {
+    let r = core()?.sync_with_device(&url, &pin)?;
+    Ok(DeviceSyncDto { device_name: r.device_name, received: r.received.into(), sent: Some(r.sent.into()) })
+}
+
+pub fn export_sync_file(path: String) -> anyhow::Result<()> {
+    Ok(core()?.export_sync_file(std::path::Path::new(&path))?)
+}
+
+pub fn import_sync_file(path: String) -> anyhow::Result<SyncReportDto> {
+    Ok(core()?.import_sync_file(std::path::Path::new(&path))?.into())
 }

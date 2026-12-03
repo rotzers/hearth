@@ -11,7 +11,7 @@ use crate::dsp::gain::ReplayGainInfo;
 use crate::engine::QueueItem;
 use crate::error::Result;
 
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     movement_no INTEGER,
     rating INTEGER,
     favourite INTEGER NOT NULL DEFAULT 0,
+    rating_at INTEGER, favourite_at INTEGER,   -- when last changed (sync: newest wins)
     added_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -83,7 +84,9 @@ CREATE TABLE IF NOT EXISTS plays (
     completed INTEGER NOT NULL,
     skipped INTEGER NOT NULL,
     context TEXT,
-    device TEXT
+    device TEXT,
+    origin TEXT,          -- device id a synced play came from; NULL = played here
+    origin_id INTEGER     -- its id on that device
 );
 CREATE INDEX IF NOT EXISTS plays_track ON plays(track_id, played_at);
 CREATE INDEX IF NOT EXISTS plays_time ON plays(played_at);
@@ -91,6 +94,7 @@ CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     rules TEXT,                      -- JSON smart-playlist rules; NULL for static playlists
+    uid TEXT,                        -- stable id across devices (sync)
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -369,8 +373,12 @@ impl Library {
                     )?;
                 }
             }
+            if version > 0 && version < 4 {
+                super::sync::migrate_v4(&conn)?;
+            }
             conn.execute_batch(SCHEMA)?;
             conn.execute_batch(super::features::SCHEMA)?;
+            conn.execute_batch(super::sync::SCHEMA)?;
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
         }
         let mut lib = Self { conn, articles: DEFAULT_ARTICLES.iter().map(|s| s.to_string()).collect() };
@@ -382,6 +390,10 @@ impl Library {
 
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    pub(crate) fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     // ----- settings ---------------------------------------------------------------------------
@@ -912,26 +924,35 @@ impl Library {
         Ok(())
     }
 
+    /// Kept as position 0 rather than deleted, so sync sees the clear as the newest change.
     pub fn clear_bookmark(&self, track_id: i64) -> Result<()> {
-        self.conn.execute("DELETE FROM bookmarks WHERE track_id = ?1", [track_id])?;
+        self.conn.execute(
+            "UPDATE bookmarks SET position = 0, updated_at = ?2 WHERE track_id = ?1 AND position > 0",
+            params![track_id, now()],
+        )?;
         Ok(())
     }
 
     pub fn bookmark(&self, track_id: i64) -> Result<Option<f64>> {
         Ok(self
             .conn
-            .query_row("SELECT position FROM bookmarks WHERE track_id = ?1", [track_id], |r| r.get(0))
+            .query_row("SELECT position FROM bookmarks WHERE track_id = ?1 AND position > 0", [track_id], |r| r.get(0))
             .optional()?)
     }
 
     pub fn set_rating(&self, track_id: i64, rating: Option<u8>) -> Result<()> {
-        self.conn
-            .execute("UPDATE tracks SET rating = ?2 WHERE id = ?1", params![track_id, rating.map(|r| r.min(10))])?;
+        self.conn.execute(
+            "UPDATE tracks SET rating = ?2, rating_at = ?3 WHERE id = ?1",
+            params![track_id, rating.map(|r| r.min(10)), now()],
+        )?;
         Ok(())
     }
 
     pub fn set_favourite(&self, track_id: i64, favourite: bool) -> Result<()> {
-        self.conn.execute("UPDATE tracks SET favourite = ?2 WHERE id = ?1", params![track_id, favourite])?;
+        self.conn.execute(
+            "UPDATE tracks SET favourite = ?2, favourite_at = ?3 WHERE id = ?1",
+            params![track_id, favourite, now()],
+        )?;
         Ok(())
     }
 
@@ -940,7 +961,8 @@ impl Library {
     pub fn create_playlist(&self, name: &str, rules: Option<&str>) -> Result<i64> {
         let ts = now();
         self.conn.execute(
-            "INSERT INTO playlists(name, rules, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+            "INSERT INTO playlists(name, rules, uid, created_at, updated_at)
+             VALUES (?1, ?2, lower(hex(randomblob(16))), ?3, ?3)",
             params![name, rules, ts],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -963,6 +985,12 @@ impl Library {
     }
 
     pub fn delete_playlist(&self, id: i64) -> Result<()> {
+        // Remember the deletion so sync removes it elsewhere instead of bringing it back.
+        self.conn.execute(
+            "INSERT OR REPLACE INTO playlist_tombstones(uid, deleted_at)
+             SELECT uid, ?2 FROM playlists WHERE id = ?1 AND uid IS NOT NULL",
+            params![id, now()],
+        )?;
         self.conn.execute("DELETE FROM playlists WHERE id = ?1", [id])?;
         Ok(())
     }
@@ -1084,6 +1112,52 @@ pub type LoudnessCandidate = (i64, PathBuf, Option<i64>, bool);
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn upgrades_a_v3_library_for_sync() {
+        let conn = Connection::open_in_memory().unwrap();
+        let v3 = SCHEMA
+            .replace("    rating_at INTEGER, favourite_at INTEGER,   -- when last changed (sync: newest wins)\n", "")
+            .replace(",\n    origin TEXT,          -- device id a synced play came from; NULL = played here\n    origin_id INTEGER     -- its id on that device\n", "\n")
+            .replace("    uid TEXT,                        -- stable id across devices (sync)\n", "");
+        assert!(!v3.contains("rating_at") && !v3.contains("origin_id") && !v3.contains("uid TEXT"));
+        conn.execute_batch(&v3).unwrap();
+        conn.execute_batch(super::super::features::SCHEMA).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 3;
+             INSERT INTO folders(id, path) VALUES (1, '/m');
+             INSERT INTO tracks(path, folder_id, size, mtime, title, duration, codec, added_at, updated_at, rating, favourite)
+             VALUES ('/m/a.flac', 1, 10, 12345, 'A', 1.0, 'flac', 0, 0, 8, 1);
+             INSERT INTO playlists(name, created_at, updated_at) VALUES ('Old', 5, 5), ('Older', 4, 4);
+             INSERT INTO plays(track_id, played_at, seconds, completed, skipped) VALUES (1, 100, 1.0, 1, 0);",
+        )
+        .unwrap();
+        let lib = Library::init(conn).unwrap();
+        let (r_at, f_at, mtime): (i64, i64, i64) = lib
+            .conn
+            .query_row("SELECT rating_at, favourite_at, mtime FROM tracks", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((r_at, f_at), (1, 1), "existing marks lose to any later change elsewhere");
+        assert_eq!(mtime, 12345, "no re-scan needed for v4");
+        let uids: Vec<String> = lib
+            .conn
+            .prepare("SELECT uid FROM playlists")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect();
+        assert_eq!(uids.len(), 2);
+        assert!(uids.iter().all(|u| u.len() == 32) && uids[0] != uids[1]);
+        // Existing plays export as this device's.
+        let b = lib.export_sync(0).unwrap();
+        assert_eq!(b.plays.len(), 1);
+        assert_eq!(b.plays[0].origin, lib.device_id().unwrap());
+        assert_eq!(b.playlists.len(), 2);
+        assert_eq!(b.marks[0].rating, Some(8));
+    }
 
     #[test]
     fn upgrades_a_v2_library() {
