@@ -22,6 +22,9 @@ allow = [
     "CC0-1.0",
     "BSL-1.0",
     "Unlicense",
+    # Mozilla's CA root list bundled by webpki-roots (HTTPS for opt-in lyrics). Permissive data
+    # licence; compatible with F-Droid and the App Store.
+    "CDLA-Permissive-2.0",
 ]
 
 [bans]

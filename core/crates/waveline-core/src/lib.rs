@@ -11,6 +11,7 @@ pub mod engine;
 pub mod error;
 pub mod library;
 pub mod lyrics;
+pub mod lyrics_online;
 
 pub use api::Core;
 pub use error::{Error, Result};

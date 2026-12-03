@@ -25,6 +25,8 @@ const KEY_PRESETS: &str = "eq_user_presets";
 const KEY_QUEUE: &str = "saved_queue";
 const KEY_BOOKMARK_MIN: &str = "bookmark_min_secs";
 const KEY_EQ_PROFILES: &str = "eq_profiles";
+const KEY_ONLINE_LYRICS: &str = "online_lyrics";
+const KEY_LYRICS_URL: &str = "lyrics_base_url";
 
 /// Tracks at least this long remember their position (DJ mixes, audiobooks, live sets).
 pub const DEFAULT_BOOKMARK_MIN_SECS: f64 = 20.0 * 60.0;
@@ -348,9 +350,47 @@ impl Core {
         Ok(None)
     }
 
+    /// Lyrics from a sidecar `.lrc`, the file's tags, the lyrics cache, or (only when the user
+    /// enabled it) LRCLIB.
     pub fn lyrics(&self, track_id: i64) -> Result<Option<Lyrics>> {
-        let Some(t) = self.library.lock().track(track_id)? else { return Ok(None) };
-        Ok(lyrics::for_file(&t.path))
+        let (track, online, base) = {
+            let lib = self.library.lock();
+            let Some(t) = lib.track(track_id)? else { return Ok(None) };
+            let online: bool = lib.get_json(KEY_ONLINE_LYRICS)?.unwrap_or(false);
+            let base: String = lib.get_json(KEY_LYRICS_URL)?.unwrap_or_else(|| crate::lyrics_online::DEFAULT_BASE_URL.to_string());
+            (t, online, base)
+        };
+        if let Some(l) = lyrics::for_file(&track.path) {
+            return Ok(Some(l));
+        }
+        let client = crate::lyrics_online::LyricsClient::new(base, self.data_dir.join("lyrics"));
+        let key = track_id.to_string();
+        if !online {
+            return Ok(client.cached(&key));
+        }
+        let Some(artist) = track.artists.first().cloned() else { return Ok(client.cached(&key)) };
+        let q = crate::lyrics_online::LyricsQuery {
+            artist,
+            title: track.title.clone(),
+            album: track.album.clone(),
+            duration_secs: track.duration_secs,
+        };
+        match client.get(&key, &q) {
+            Ok(l) => Ok(l),
+            Err(e) => {
+                log::warn!("{e}");
+                Ok(None)
+            }
+        }
+    }
+
+    /// Allow looking up lyrics on LRCLIB (sends artist, title, album and duration).
+    pub fn set_online_lyrics(&self, enabled: bool) -> Result<()> {
+        self.library.lock().set_json(KEY_ONLINE_LYRICS, &enabled)
+    }
+
+    pub fn online_lyrics(&self) -> Result<bool> {
+        Ok(self.library.lock().get_json(KEY_ONLINE_LYRICS)?.unwrap_or(false))
     }
 
     /// Save edited synced lyrics as a sidecar `.lrc` next to the file.
