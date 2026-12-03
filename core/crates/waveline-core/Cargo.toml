@@ -7,7 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["output-cpal", "opus", "time-stretch", "online-lyrics"]
+default = ["output-cpal", "opus", "time-stretch", "online-lyrics", "media-controls"]
+# System media controls on desktop: MPRIS (Linux), SMTC (Windows), Now Playing (macOS).
+media-controls = ["dep:souvlaki", "dep:windows"]
 # Opt-in lyrics lookup on LRCLIB (network). Off at runtime until the user enables it.
 online-lyrics = ["dep:ureq"]
 # Speed and pitch controls (Signalsmith Stretch, MIT). Needs libclang at build time (bindgen).
@@ -38,6 +40,12 @@ hound.workspace = true
 rustfft.workspace = true
 ureq = { workspace = true, optional = true }
 signalsmith-stretch = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+souvlaki = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -29,7 +29,7 @@ jobs:
           workspaces: core
       - name: Install Linux audio headers and ffmpeg
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev ffmpeg dbus libglib2.0-bin clang
       - name: Install ffmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg

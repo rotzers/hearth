@@ -92,7 +92,13 @@ pub fn spectrum(path: &Path) -> Result<SpectrumReport> {
 
     let nyquist = rate / 2.0;
     if used == 0 {
-        return Ok(SpectrumReport { cutoff_hz: 0.0, nyquist_hz: nyquist, cliff_db: 0.0, bandwidth: Bandwidth::Silent, suspect_transcode: false });
+        return Ok(SpectrumReport {
+            cutoff_hz: 0.0,
+            nyquist_hz: nyquist,
+            cliff_db: 0.0,
+            bandwidth: Bandwidth::Silent,
+            suspect_transcode: false,
+        });
     }
     // Average into 100 Hz bands, in dB.
     let bin_hz = rate / FFT as f64;
@@ -153,7 +159,13 @@ pub fn verify(path: &Path) -> FileCheck {
     let mut dec = match Decoder::open(path) {
         Ok(d) => d,
         Err(e) => {
-            return FileCheck { ok: false, bad_packets: 0, decoded_secs: 0.0, expected_secs: None, error: Some(e.to_string()) }
+            return FileCheck {
+                ok: false,
+                bad_packets: 0,
+                decoded_secs: 0.0,
+                expected_secs: None,
+                error: Some(e.to_string()),
+            }
         }
     };
     let fmt = dec.format();

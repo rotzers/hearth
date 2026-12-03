@@ -141,7 +141,9 @@ impl LyricsClient {
                 let da = (a.duration.unwrap_or(0.0) - q.duration_secs).abs();
                 let db = (b.duration.unwrap_or(0.0) - q.duration_secs).abs();
                 // Prefer synced lyrics, then the closest duration.
-                (a.synced_lyrics.is_none(), da).partial_cmp(&(b.synced_lyrics.is_none(), db)).unwrap_or(std::cmp::Ordering::Equal)
+                (a.synced_lyrics.is_none(), da)
+                    .partial_cmp(&(b.synced_lyrics.is_none(), db))
+                    .unwrap_or(std::cmp::Ordering::Equal)
             }))
     }
 

@@ -430,7 +430,9 @@ fn start_offset_and_per_track_eq() {
     let mut r = Renderer::new(CD, transparent());
     r.set_queue(vec![it], 0);
     assert_eq!(render_all(&mut r).len() / 2, 22_050);
-    assert!(matches!(r.take_events()[0], RenderEvent::TrackStarted { offset_secs, .. } if (offset_secs - 0.5).abs() < 1e-9));
+    assert!(
+        matches!(r.take_events()[0], RenderEvent::TrackStarted { offset_secs, .. } if (offset_secs - 0.5).abs() < 1e-9)
+    );
 
     // Track 1 carries a -12 dB cut at 1 kHz, track 2 uses the (flat) default.
     let mut cut = transparent().eq;
@@ -527,9 +529,12 @@ fn player_clock_follows_speed() {
     let path = full("flac", &["-c:a", "flac"]);
     let mut s = transparent();
     s.speed = 2.0;
-    let player =
-        Player::new(PlayerConfig { backend: Backend::Null { format: CD, realtime: true }, buffer_ms: 200, settings: s })
-            .unwrap();
+    let player = Player::new(PlayerConfig {
+        backend: Backend::Null { format: CD, realtime: true },
+        buffer_ms: 200,
+        settings: s,
+    })
+    .unwrap();
     player.set_queue(vec![item(path)], 0, true);
     std::thread::sleep(Duration::from_millis(100));
     let p0 = player.status().position_secs;

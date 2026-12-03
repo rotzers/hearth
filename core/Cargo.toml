@@ -33,6 +33,7 @@ tempfile = "3"
 signalsmith-stretch = "0.1"
 rustfft = "6"
 ureq = { version = "3", features = ["json"] }
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
 
 [profile.release]
 lto = "thin"

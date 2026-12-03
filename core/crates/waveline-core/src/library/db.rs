@@ -803,16 +803,20 @@ impl Library {
             .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        self.conn.execute("UPDATE tracks SET size = ?2, mtime = ?3 WHERE id = ?1", params![track_id, meta.len() as i64, mtime])?;
+        self.conn.execute(
+            "UPDATE tracks SET size = ?2, mtime = ?3 WHERE id = ?1",
+            params![track_id, meta.len() as i64, mtime],
+        )?;
         Ok(())
     }
 
     /// (track id, path, album id, has ReplayGain) for every track.
     pub fn loudness_candidates(&self) -> Result<Vec<(i64, PathBuf, Option<i64>, bool)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, path, album_id, rg_track_gain IS NOT NULL FROM tracks ORDER BY album_id, disc_no, track_no")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?), r.get(2)?, r.get(3)?)))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path, album_id, rg_track_gain IS NOT NULL FROM tracks ORDER BY album_id, disc_no, track_no",
+        )?;
+        let rows =
+            stmt.query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?), r.get(2)?, r.get(3)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -888,7 +892,10 @@ impl Library {
     }
 
     pub fn bookmark(&self, track_id: i64) -> Result<Option<f64>> {
-        Ok(self.conn.query_row("SELECT position FROM bookmarks WHERE track_id = ?1", [track_id], |r| r.get(0)).optional()?)
+        Ok(self
+            .conn
+            .query_row("SELECT position FROM bookmarks WHERE track_id = ?1", [track_id], |r| r.get(0))
+            .optional()?)
     }
 
     pub fn set_rating(&self, track_id: i64, rating: Option<u8>) -> Result<()> {

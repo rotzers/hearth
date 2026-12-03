@@ -68,6 +68,12 @@ enum Cmd {
         /// Stop after this many minutes (fades out over 10 s).
         #[arg(long)]
         sleep_minutes: Option<f64>,
+        /// Don't register with system media controls (MPRIS / SMTC / Now Playing).
+        #[arg(long)]
+        no_media_controls: bool,
+        /// Show the current synced-lyric line as the title in system media controls.
+        #[arg(long)]
+        lyrics_in_metadata: bool,
     },
     /// Render files through the full engine to a WAV file (offline, faster than real time).
     Render {
@@ -187,16 +193,42 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Cmd::Play { files, opts, device, sleep_minutes } => {
+        Cmd::Play { files, opts, device, sleep_minutes, no_media_controls, lyrics_in_metadata } => {
             if files.is_empty() {
                 bail!("no files given");
             }
             let items = items_for(&files);
-            let player = Player::new(PlayerConfig {
-                backend: Backend::System { device },
+            let backend = match device.as_deref() {
+                // Handy for testing without a sound card.
+                Some("null") => {
+                    Backend::Null { format: AudioFormat { sample_rate: 48_000, channels: 2 }, realtime: true }
+                }
+                _ => Backend::System { device },
+            };
+            let player = std::sync::Arc::new(Player::new(PlayerConfig {
+                backend,
                 buffer_ms: 300,
                 settings: settings_from(&opts)?,
-            })?;
+            })?);
+            let _controls = if no_media_controls {
+                None
+            } else {
+                let cfg = waveline_core::media_controls::MediaControlsConfig {
+                    dbus_name: format!("waveline.cli{}", std::process::id()),
+                    display_name: "Waveline".into(),
+                    cover_dir: std::env::temp_dir().join("waveline-cli-covers"),
+                    lyrics_cache_dir: None,
+                    hwnd: None,
+                    lyrics_in_metadata,
+                };
+                match waveline_core::media_controls::start(player.clone(), None, cfg) {
+                    Ok(h) => Some(h),
+                    Err(e) => {
+                        eprintln!("(media controls unavailable: {e})");
+                        None
+                    }
+                }
+            };
             let s = player.status();
             if let Some(fmt) = s.output {
                 eprintln!("Output: {} @ {} Hz, {} ch", s.device.unwrap_or_default(), fmt.sample_rate, fmt.channels);

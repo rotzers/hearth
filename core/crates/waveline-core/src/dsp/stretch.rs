@@ -42,16 +42,7 @@ impl Stretcher {
             let mut inner = Stretch::preset_default(channels as u32, sample_rate);
             inner.set_transpose_factor_semitones(semitones as f32, None);
             let (in_latency, out_latency) = (inner.input_latency(), inner.output_latency());
-            let mut s = Self {
-                inner,
-                channels,
-                speed,
-                carry: 0.0,
-                drop: 0,
-                in_latency,
-                out_latency,
-                tmp: Vec::new(),
-            };
+            let mut s = Self { inner, channels, speed, carry: 0.0, drop: 0, in_latency, out_latency, tmp: Vec::new() };
             s.reset();
             Some(s)
         }

@@ -27,6 +27,7 @@ const KEY_BOOKMARK_MIN: &str = "bookmark_min_secs";
 const KEY_EQ_PROFILES: &str = "eq_profiles";
 const KEY_ONLINE_LYRICS: &str = "online_lyrics";
 const KEY_LYRICS_URL: &str = "lyrics_base_url";
+const KEY_LYRICS_IN_METADATA: &str = "lyrics_in_metadata";
 
 /// Tracks at least this long remember their position (DJ mixes, audiobooks, live sets).
 pub const DEFAULT_BOOKMARK_MIN_SECS: f64 = 20.0 * 60.0;
@@ -39,12 +40,27 @@ fn bookmark_min(lib: &Library) -> f64 {
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum CoreEvent {
-    Player { event: PlayerEvent },
-    ScanProgress { phase: String, done: u32, total: u32 },
-    ScanFinished { report: ScanReport },
-    PlayRecorded { track_id: i64, completed: bool },
+    Player {
+        event: PlayerEvent,
+    },
+    ScanProgress {
+        phase: String,
+        done: u32,
+        total: u32,
+    },
+    ScanFinished {
+        report: ScanReport,
+    },
+    PlayRecorded {
+        track_id: i64,
+        completed: bool,
+    },
     /// Progress of a background library job ("loudness", "quality", "verify").
-    JobProgress { job: String, done: u32, total: u32 },
+    JobProgress {
+        job: String,
+        done: u32,
+        total: u32,
+    },
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -161,6 +177,7 @@ pub struct Core {
     events_rx: Receiver<CoreEvent>,
     pump: Option<JoinHandle<()>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
+    media_controls: Mutex<Option<crate::media_controls::MediaControlsHandle>>,
 }
 
 impl Core {
@@ -197,6 +214,7 @@ impl Core {
             events_rx,
             pump: None,
             stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            media_controls: Mutex::new(None),
         };
         core.start_pump();
         apply_device_eq(&core.library.lock(), &core.player);
@@ -357,7 +375,8 @@ impl Core {
             let lib = self.library.lock();
             let Some(t) = lib.track(track_id)? else { return Ok(None) };
             let online: bool = lib.get_json(KEY_ONLINE_LYRICS)?.unwrap_or(false);
-            let base: String = lib.get_json(KEY_LYRICS_URL)?.unwrap_or_else(|| crate::lyrics_online::DEFAULT_BASE_URL.to_string());
+            let base: String =
+                lib.get_json(KEY_LYRICS_URL)?.unwrap_or_else(|| crate::lyrics_online::DEFAULT_BASE_URL.to_string());
             (t, online, base)
         };
         if let Some(l) = lyrics::for_file(&track.path) {
@@ -430,6 +449,45 @@ impl Core {
         backup::create(&self.library.lock(), dest)
     }
 
+    // ----- system media controls (desktop) ---------------------------------------------------
+
+    /// Register with the OS media controls (MPRIS / SMTC / Now Playing). On Windows `hwnd` is the
+    /// app window; `None` finds the Flutter window.
+    pub fn enable_media_controls(&self, hwnd: Option<usize>) -> Result<()> {
+        let lyrics_in_metadata = self.library.lock().get_json(KEY_LYRICS_IN_METADATA)?.unwrap_or(false);
+        let handle = crate::media_controls::start(
+            self.player.clone(),
+            Some(self.library.clone()),
+            crate::media_controls::MediaControlsConfig {
+                dbus_name: "waveline".into(),
+                display_name: "Waveline".into(),
+                cover_dir: self.data_dir.join("covers"),
+                lyrics_cache_dir: Some(self.data_dir.join("lyrics")),
+                hwnd,
+                lyrics_in_metadata,
+            },
+        )?;
+        *self.media_controls.lock() = Some(handle);
+        Ok(())
+    }
+
+    pub fn disable_media_controls(&self) {
+        *self.media_controls.lock() = None;
+    }
+
+    /// Show the current synced-lyric line as the track title in system media controls.
+    pub fn set_lyrics_in_metadata(&self, on: bool) -> Result<()> {
+        self.library.lock().set_json(KEY_LYRICS_IN_METADATA, &on)?;
+        if let Some(h) = self.media_controls.lock().as_ref() {
+            h.set_lyrics_in_metadata(on);
+        }
+        Ok(())
+    }
+
+    pub fn lyrics_in_metadata(&self) -> Result<bool> {
+        Ok(self.library.lock().get_json(KEY_LYRICS_IN_METADATA)?.unwrap_or(false))
+    }
+
     // ----- library jobs ------------------------------------------------------------------------
 
     fn job_progress(&self, job: &str, done: usize, total: usize) {
@@ -472,10 +530,22 @@ impl Core {
                         report.tracks_scanned += 1;
                         if write_tags {
                             let edit = TagEdit::default()
-                                .set(library::TagField::ReplayGainTrackGain, format!("{:+.2} dB", rg.track_gain_db.unwrap_or(0.0)))
-                                .set(library::TagField::ReplayGainTrackPeak, format!("{:.6}", rg.track_peak.unwrap_or(0.0)))
-                                .set(library::TagField::ReplayGainAlbumGain, format!("{:+.2} dB", rg.album_gain_db.unwrap_or(0.0)))
-                                .set(library::TagField::ReplayGainAlbumPeak, format!("{:.6}", rg.album_peak.unwrap_or(0.0)));
+                                .set(
+                                    library::TagField::ReplayGainTrackGain,
+                                    format!("{:+.2} dB", rg.track_gain_db.unwrap_or(0.0)),
+                                )
+                                .set(
+                                    library::TagField::ReplayGainTrackPeak,
+                                    format!("{:.6}", rg.track_peak.unwrap_or(0.0)),
+                                )
+                                .set(
+                                    library::TagField::ReplayGainAlbumGain,
+                                    format!("{:+.2} dB", rg.album_gain_db.unwrap_or(0.0)),
+                                )
+                                .set(
+                                    library::TagField::ReplayGainAlbumPeak,
+                                    format!("{:.6}", rg.album_peak.unwrap_or(0.0)),
+                                );
                             match library::tags::write(path, &edit) {
                                 Ok(()) => {
                                     report.tags_written += 1;
@@ -500,7 +570,8 @@ impl Core {
 
     /// Lossless files whose spectrum looks like a lossy transcode.
     pub fn find_fake_lossless(&self) -> Result<Vec<Finding>> {
-        let tracks = self.with_library(|l| l.track_query(&format!("{} ORDER BY t.path", library::db::TRACK_SELECT_PUB), []))?;
+        let tracks =
+            self.with_library(|l| l.track_query(&format!("{} ORDER BY t.path", library::db::TRACK_SELECT_PUB), []))?;
         let lossless: Vec<Track> = tracks.into_iter().filter(|t| t.bit_depth.is_some()).collect();
         let total = lossless.len();
         let mut out = Vec::new();
@@ -508,7 +579,11 @@ impl Core {
             if let Ok(r) = crate::analysis::spectrum(&t.path) {
                 if r.suspect_transcode {
                     out.push(Finding {
-                        detail: format!("Spectrum stops at {:.1} kHz with a {:.0} dB cliff", r.cutoff_hz / 1000.0, r.cliff_db),
+                        detail: format!(
+                            "Spectrum stops at {:.1} kHz with a {:.0} dB cliff",
+                            r.cutoff_hz / 1000.0,
+                            r.cliff_db
+                        ),
                         track: t,
                     });
                 }
@@ -520,7 +595,8 @@ impl Core {
 
     /// Fully decode every file and list the ones that are damaged or unreadable.
     pub fn verify_library(&self) -> Result<Vec<Finding>> {
-        let tracks = self.with_library(|l| l.track_query(&format!("{} ORDER BY t.path", library::db::TRACK_SELECT_PUB), []))?;
+        let tracks =
+            self.with_library(|l| l.track_query(&format!("{} ORDER BY t.path", library::db::TRACK_SELECT_PUB), []))?;
         let total = tracks.len();
         let mut out = Vec::new();
         for (i, t) in tracks.into_iter().enumerate() {
@@ -646,10 +722,7 @@ impl Core {
             let tracks = lib.tracks_by_ids(ids)?;
             self.queue_items(&lib, &tracks)
         };
-        self.player.enqueue(
-            items,
-            if next { EnqueuePosition::Next } else { EnqueuePosition::End },
-        );
+        self.player.enqueue(items, if next { EnqueuePosition::Next } else { EnqueuePosition::End });
         Ok(())
     }
 
@@ -666,7 +739,10 @@ impl Core {
         let s = self.player.status();
         if let Some(id) = s.queue_index.and_then(|i| self.player.queue().get(i).and_then(|q| q.track_id)) {
             let lib = self.library.lock();
-            if s.duration_secs.map(|d| d >= bookmark_min(&lib) && worth_bookmarking(s.position_secs, d)).unwrap_or(false) {
+            if s.duration_secs
+                .map(|d| d >= bookmark_min(&lib) && worth_bookmarking(s.position_secs, d))
+                .unwrap_or(false)
+            {
                 let _ = lib.set_bookmark(id, s.position_secs);
             }
         }
@@ -691,6 +767,7 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        *self.media_controls.lock() = None;
         self.save_queue();
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(p) = self.pump.take() {

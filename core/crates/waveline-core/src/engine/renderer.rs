@@ -453,7 +453,14 @@ impl Renderer {
         }
     }
 
-    fn push_started(&mut self, queue_index: usize, at_frame: u64, offset_secs: f64, duration_secs: Option<f64>, speed: f64) {
+    fn push_started(
+        &mut self,
+        queue_index: usize,
+        at_frame: u64,
+        offset_secs: f64,
+        duration_secs: Option<f64>,
+        speed: f64,
+    ) {
         self.events.push(RenderEvent::TrackStarted { queue_index, at_frame, offset_secs, duration_secs, speed });
         // A new start at or before an older mark replaces it (seek, skip).
         while matches!(self.pos_marks.back(), Some(m) if m.0 >= at_frame) {
@@ -585,7 +592,9 @@ impl Renderer {
             // continues from where the source is.
             self.rebuild_stretch();
             let (at, speed) = (self.frames_out, self.speed());
-            if let Some((qi, pos, dur)) = self.current.as_ref().map(|v| (v.queue_index, v.position_secs(), v.duration_secs())) {
+            if let Some((qi, pos, dur)) =
+                self.current.as_ref().map(|v| (v.queue_index, v.position_secs(), v.duration_secs()))
+            {
                 self.push_started(qi, at, pos, dur, speed);
             }
         }

@@ -87,7 +87,9 @@ pub enum PlayerEvent {
         device: Option<String>,
     },
     /// Playback was stopped by the user; how far the track got.
-    Stopped { previous: Option<PreviousTrack> },
+    Stopped {
+        previous: Option<PreviousTrack>,
+    },
 }
 
 /// How much of the track that just stopped being audible was heard.

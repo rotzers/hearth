@@ -26,7 +26,8 @@ fn detects_lossy_transcodes_but_not_mellow_masters() {
     if !have_ffmpeg() {
         return;
     }
-    let real = make("noise_real.flac", |p| ff(&["-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.3:d=20:r=44100", "-ac", "2", p]));
+    let real =
+        make("noise_real.flac", |p| ff(&["-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.3:d=20:r=44100", "-ac", "2", p]));
     let mp3 = make("noise_128k.mp3", |p| ff(&["-i", real.to_str().unwrap(), "-c:a", "libmp3lame", "-b:a", "128k", p]));
     let fake = make("noise_fake.flac", |p| ff(&["-i", mp3.to_str().unwrap(), "-c:a", "flac", p]));
     let mellow = make("noise_mellow.flac", |p| {
