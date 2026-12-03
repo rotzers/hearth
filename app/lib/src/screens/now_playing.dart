@@ -4,6 +4,8 @@ import '../app.dart';
 import '../controller.dart';
 import '../rust/api/waveline.dart' as core;
 import '../widgets/common.dart';
+import '../floating_lyrics.dart';
+import '../mini_lyrics.dart';
 import 'equalizer.dart';
 import 'lyrics_editor.dart';
 
@@ -54,6 +56,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 selectedIcon: const Icon(Icons.lyrics),
                 onPressed: () => setState(() => _showLyrics = !_showLyrics),
               ),
+              if (MiniLyricsMode.supported)
+                IconButton(
+                  tooltip: 'Mini lyrics window (stays on top)',
+                  icon: const Icon(Icons.picture_in_picture_alt_outlined),
+                  onPressed: MiniLyricsMode.instance.enter,
+                )
+              else if (FloatingLyricsService.supported)
+                ListenableBuilder(
+                  listenable: AppScope.of(context).floating,
+                  builder: (context, _) {
+                    final f = AppScope.of(context).floating;
+                    return IconButton(
+                      tooltip: 'Floating lyrics over other apps',
+                      isSelected: f.enabled,
+                      icon: const Icon(Icons.picture_in_picture_alt_outlined),
+                      selectedIcon: const Icon(Icons.picture_in_picture_alt),
+                      onPressed: () async {
+                        final ok = await f.setEnabled(!f.enabled);
+                        if (!ok && !f.enabled && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                            content: Text('Allow "Display over other apps" for Waveline, then tap again'),
+                          ));
+                        }
+                      },
+                    );
+                  },
+                ),
               if (_showLyrics && cur?.trackId != null)
                 IconButton(
                   tooltip: 'Edit lyrics',

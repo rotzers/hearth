@@ -4,8 +4,9 @@ publish_to: none
 version: 0.1.0+1
 
 environment:
-  sdk: ">=3.6.0 <4.0.0"
-  flutter: ">=3.27.0"
+  sdk: ">=3.14.0 <4.0.0"
+  # window_manager 0.7 (desktop mini lyrics) needs Flutter 3.50 / Dart 3.14.
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
@@ -21,6 +22,7 @@ dependencies:
   home_widget: ^0.10.0
   path_provider: ^2.1.4
   shared_preferences: ^2.3.2
+  window_manager: ^0.7.2
 
 dev_dependencies:
   flutter_test:

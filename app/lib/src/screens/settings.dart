@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../controller.dart';
+import '../floating_lyrics.dart';
 import '../rust/api/waveline.dart' as core;
 import '../theme.dart';
 import 'equalizer.dart';
@@ -226,6 +227,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               setState(() => _onlineLyrics = v);
             },
           ),
+          if (FloatingLyricsService.supported)
+            ListenableBuilder(
+              listenable: scope.floating,
+              builder: (context, _) => Column(children: [
+                SwitchListTile(
+                  title: const Text('Floating lyrics'),
+                  subtitle: const Text('Over other apps. Drag to move, double-tap to open Waveline, hold to close'),
+                  value: scope.floating.enabled,
+                  onChanged: (v) => scope.floating.setEnabled(v),
+                ),
+                SwitchListTile(
+                  title: const Text('Lock floating lyrics'),
+                  subtitle: const Text('Touches pass through to the app underneath'),
+                  value: scope.floating.locked,
+                  onChanged: scope.floating.enabled ? scope.floating.setLocked : null,
+                ),
+              ]),
+            ),
           SwitchListTile(
             title: const Text('Lyrics on car and lock-screen displays'),
             subtitle: const Text('Shows the current line as the track title in system media controls'),

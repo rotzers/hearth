@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'src/app.dart';
 import 'src/controller.dart';
+import 'src/floating_lyrics.dart';
 import 'src/media_handler.dart';
 import 'src/rust/api/waveline.dart' as core;
 import 'src/rust/frb_generated.dart';
@@ -53,7 +54,11 @@ Future<void> main() async {
   // Home-screen widgets (Android, iOS).
   await WidgetPublisher(controller).start();
 
+  // Lyrics over other apps (Android). Desktop has the mini lyrics window instead.
+  final floating = FloatingLyricsService(controller);
+  await floating.start();
+
   final theme = ThemeController();
   await theme.load();
-  runApp(WavelineApp(controller: controller, theme: theme));
+  runApp(WavelineApp(controller: controller, theme: theme, floating: floating));
 }

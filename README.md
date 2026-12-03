@@ -55,7 +55,7 @@ $W devices
 
 ## App: first run
 
-Requirements: Flutter 3.27+, Rust, Python 3, and the usual platform toolchains (Android Studio
+Requirements: Flutter 3.50+, Rust, Python 3, and the usual platform toolchains (Android Studio
 or the NDK for Android; Xcode for iOS/macOS; Visual Studio C++ for Windows;
 `clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev` on Linux).
 

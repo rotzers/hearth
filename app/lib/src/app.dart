@@ -2,15 +2,18 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'floating_lyrics.dart';
+import 'mini_lyrics.dart';
 import 'screens/home.dart';
 import 'theme.dart';
 
 /// Gives every screen access to the controller and theme without extra packages.
 class AppScope extends InheritedWidget {
-  const AppScope({super.key, required this.controller, required this.theme, required super.child});
+  const AppScope({super.key, required this.controller, required this.theme, required this.floating, required super.child});
 
   final PlayerController controller;
   final ThemeController theme;
+  final FloatingLyricsService floating;
 
   static AppScope of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
@@ -19,10 +22,11 @@ class AppScope extends InheritedWidget {
 }
 
 class WavelineApp extends StatefulWidget {
-  const WavelineApp({super.key, required this.controller, required this.theme});
+  const WavelineApp({super.key, required this.controller, required this.theme, required this.floating});
 
   final PlayerController controller;
   final ThemeController theme;
+  final FloatingLyricsService floating;
 
   @override
   State<WavelineApp> createState() => _WavelineAppState();
@@ -53,6 +57,7 @@ class _WavelineAppState extends State<WavelineApp> {
     return AppScope(
       controller: widget.controller,
       theme: widget.theme,
+      floating: widget.floating,
       child: DynamicColorBuilder(
         builder: (lightDynamic, darkDynamic) => ListenableBuilder(
           listenable: widget.theme,
@@ -64,6 +69,17 @@ class _WavelineAppState extends State<WavelineApp> {
             theme: widget.theme.light(lightDynamic),
             darkTheme: widget.theme.dark(darkDynamic),
             home: const HomeScreen(),
+            // Desktop mini lyrics replaces the UI but keeps it alive (navigation state intact).
+            builder: (context, child) => ListenableBuilder(
+              listenable: MiniLyricsMode.instance,
+              builder: (context, _) {
+                final mini = MiniLyricsMode.instance.active;
+                return Stack(children: [
+                  Offstage(offstage: mini, child: TickerMode(enabled: !mini, child: child!)),
+                  if (mini) const Positioned.fill(child: MiniLyricsView()),
+                ]);
+              },
+            ),
           ),
         ),
       ),

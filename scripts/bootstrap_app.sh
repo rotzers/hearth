@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/app"
 
 need() { command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' not found. $2" >&2; exit 1; }; }
-need flutter "Install Flutter 3.27 or newer: https://docs.flutter.dev/get-started/install"
+need flutter "Install Flutter 3.50 or newer: https://docs.flutter.dev/get-started/install"
 need cargo "Install Rust: https://rustup.rs"
 need python3 "Python 3 is needed for the platform setup script."
 
