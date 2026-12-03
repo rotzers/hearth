@@ -17,8 +17,10 @@ real library database. Flutter UI, Rust audio and library core. Licensed MPL-2.0
 | `app/rust` | flutter_rust_bridge crate: the API the Flutter app calls |
 | `app/lib` | Flutter UI |
 | `app/native` | Kotlin and Swift that `flutter create` doesn't generate: home-screen widgets, floating lyrics overlay |
+| `scripts/set_app_id.py` | Replace the placeholder app ID with yours (run first) |
 | `scripts/bootstrap_app.sh` | One-time Flutter setup: platform folders, cargokit, manifests, bindings |
 | `scripts/platform_setup.py` | Patches Android/iOS/macOS project files (background audio, Android Auto, …) and copies in `app/native` |
+| `docs/GETTING_STARTED.md` | Everything left to do: setup, device testing, release, publishing |
 | `docs/STATUS.md` | What's done, what's tested, what's next |
 | `docs/WIDGETS.md` | Widgets, including the one-time Xcode step for iOS |
 
