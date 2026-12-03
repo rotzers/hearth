@@ -1,6 +1,6 @@
 # Implementation status
 
-As of 3 December 2026. "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
+As of 3 December 2026 (Phase 4 in progress). "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
 written but **not yet compiled or run** (the development sandbox could not install Flutter).
 The same goes for the Kotlin and Swift files in `app/native` (widgets, floating lyrics).
 
@@ -55,7 +55,14 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | Lock-screen artwork | — | Done | Was missing before |
 | Android Auto browsing, CarPlay | — | Wired via audio_service | Needs device testing; CarPlay needs Apple entitlement |
 | Media buttons, auto-pause on disconnect | Desktop: media keys via MPRIS/SMTC; device-loss auto-pause | Mobile via audio_session | |
-| Device-to-device sync, LAN remote, sonic analysis, classical mode | Not started | — | Phase 4 |
+| Sonic analysis: tempo, key (+ Camelot), energy, timbre, fingerprint | Done (synthetic-signal tests) | Library tools | On-device; nothing uploaded |
+| Radio from a song, "sounds like this" | Done | Done | |
+| Smart rules: BPM, key, "mixes well with" key, energy, work, conductor | Done | Done | |
+| Duplicates by sound (same recording, any tags/format) | Done (FLAC vs MP3 tested) | Done | |
+| Classical mode: works per recording, movement order, work/movement from titles | Done | Works tab (opt-in) | |
+| LAN remote: browser control with PIN | Done (HTTP + headless-browser tested) | Settings | Plain HTTP on the LAN |
+| Audiobook resume threshold | Done | Settings | |
+| Device-to-device sync | Not started | — | Phase 4, next |
 
 ## Next steps
 
@@ -68,4 +75,6 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 4. Apply for the CarPlay audio entitlement.
 5. Flutter 3.50 deprecated the built-in Material library in favour of a separate package; move
    the imports over before it is removed.
-6. Phase 4: device-to-device sync, LAN remote, sonic analysis, classical mode.
+6. Check sonic analysis on real music: tempo and key were tuned on synthetic signals, which are
+   cleaner than recordings (`waveline analyze *.flac` prints what it finds).
+7. Device-to-device sync of play history, ratings and playlists.

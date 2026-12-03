@@ -31,7 +31,7 @@ it. The MPRIS test needs `dbus-daemon` and `gdbus` and skips itself without them
 
 ```sh
 cd core
-cargo test --workspace        # 81 tests: gapless per format, engine, library, analysis, lyrics, MPRIS
+cargo test --workspace        # 95 tests: gapless per format, engine, library, sonic analysis, lyrics, MPRIS, remote
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check licenses     # no GPL/AGPL dependencies (App Store compatibility)
 ```
@@ -53,6 +53,8 @@ $W loudness album/*.flac --write                                # EBU R128 → R
 $W play podcast.opus --speed 1.5                                # pitch kept; --pitch -2 for key
 $W play album/*.flac --lyrics-in-metadata                       # lyric line in MPRIS/SMTC title
 $W check *.flac                                                 # fake-lossless + damaged files
+$W analyze *.flac                                               # tempo, key (Camelot), energy
+$W play *.flac --remote 0                                       # control from a phone browser (prints URL + PIN)
 $W devices
 ```
 
