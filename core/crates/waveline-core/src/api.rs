@@ -615,6 +615,27 @@ impl Core {
         Ok(report)
     }
 
+    // ----- classical -----------------------------------------------------------------------------
+
+    pub fn works(&self, composer: Option<&str>) -> Result<Vec<library::Work>> {
+        self.library.lock().works(composer)
+    }
+
+    pub fn work_tracks(&self, work: &str, album_id: Option<i64>) -> Result<Vec<Track>> {
+        self.library.lock().work_tracks(work, album_id)
+    }
+
+    /// Play every movement of a recording in order, starting at movement `start` (0-based).
+    pub fn play_work(&self, work: &str, album_id: Option<i64>, start: usize) -> Result<()> {
+        let items = {
+            let lib = self.library.lock();
+            let tracks = lib.work_tracks(work, album_id)?;
+            self.queue_items(&lib, &tracks)
+        };
+        self.player.set_queue(items, start, true);
+        Ok(())
+    }
+
     // ----- sonic analysis ----------------------------------------------------------------------
 
     /// Analyse every track that hasn't been (tempo, key, energy, timbre, fingerprint), using

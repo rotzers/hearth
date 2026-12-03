@@ -292,9 +292,9 @@ impl Library {
             }
         }
         let mut groups: HashMap<usize, Vec<i64>> = HashMap::new();
-        for i in 0..rows.len() {
+        for (i, row) in rows.iter().enumerate() {
             let r = find(&mut parent, i);
-            groups.entry(r).or_default().push(rows[i].0);
+            groups.entry(r).or_default().push(row.0);
         }
         let mut out: Vec<Vec<i64>> = groups.into_values().filter(|g| g.len() > 1).collect();
         out.iter_mut().for_each(|g| g.sort());

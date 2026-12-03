@@ -312,3 +312,92 @@ fn health_report_finds_problems() {
     assert_eq!(r.tracks_without_replaygain, 7);
     assert_eq!(r.duplicate_groups, 1);
 }
+
+fn classical_file(path: &std::path::Path, meta: &[(&str, &str)]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=1"]);
+    for (k, v) in meta {
+        cmd.args(["-metadata", &format!("{k}={v}")]);
+    }
+    let out = cmd.arg(path).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn classical_works_from_tags_and_titles() {
+    if !common::have_ffmpeg() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("waveline-classical-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let b = |a: &str| -> Vec<(&'static str, String)> {
+        vec![("album", a.to_string()), ("composer", "Ludwig van Beethoven".into())]
+    };
+    // Tagged properly (WORK / MOVEMENTNAME / MOVEMENT), track numbers deliberately not in
+    // movement order (a "highlights" disc).
+    for (file, mv, name, track) in
+        [("a1.flac", "2", "Andante con moto", "1"), ("a2.flac", "1", "Allegro con brio", "2")]
+    {
+        let mut m = b("Symphonies (Berlin)");
+        m.extend([
+            ("title", format!("Symphony No. 5 - {name}")),
+            ("WORK", "Symphony No. 5 in C minor, Op. 67".into()),
+            ("MOVEMENTNAME", name.into()),
+            ("MOVEMENT", mv.into()),
+            ("track", track.into()),
+            ("artist", "Berliner Philharmoniker".into()),
+            ("album_artist", "Berliner Philharmoniker".into()),
+        ]);
+        let m: Vec<(&str, &str)> = m.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        classical_file(&dir.join("berlin").join(file), &m);
+    }
+    // No work tags: only "Work: I. Movement" titles. Another recording of the same work.
+    for (file, title, track) in [
+        ("v1.flac", "Symphony No. 5 in C minor, Op. 67: I. Allegro con brio", "1"),
+        ("v2.flac", "Symphony No. 5 in C minor, Op. 67: II. Andante con moto", "2"),
+        ("v3.flac", "Symphony No. 5 in C minor, Op. 67: III. Scherzo. Allegro", "3"),
+    ] {
+        let mut m = b("Symphonies (Vienna)");
+        m.extend([
+            ("title", title.to_string()),
+            ("track", track.into()),
+            ("artist", "Wiener Philharmoniker".into()),
+            ("album_artist", "Wiener Philharmoniker".into()),
+            ("CONDUCTOR", "Carlos Kleiber".into()),
+        ]);
+        let m: Vec<(&str, &str)> = m.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        classical_file(&dir.join("vienna").join(file), &m);
+    }
+    // A pop track with a colon in the title is not a work.
+    classical_file(&dir.join("pop.flac"), &[("title", "Interlude: Rain"), ("artist", "Band"), ("album", "Pop")]);
+
+    let mut lib = Library::open_in_memory().unwrap();
+    let mut opts = ScanOptions::new(vec![dir.clone()]);
+    opts.min_duration_secs = 0.0;
+    waveline_core::library::scan(&mut lib, &opts, |_| {}).unwrap();
+
+    let works = lib.works(None).unwrap();
+    assert_eq!(works.len(), 2, "{works:#?}");
+    for w in &works {
+        assert_eq!(w.title, "Symphony No. 5 in C minor, Op. 67");
+        assert_eq!(w.composer.as_deref(), Some("Ludwig van Beethoven"));
+    }
+    let vienna = works.iter().find(|w| w.album.as_deref() == Some("Symphonies (Vienna)")).unwrap();
+    assert_eq!(vienna.performer.as_deref(), Some("Carlos Kleiber"), "conductor preferred");
+    assert_eq!(vienna.movements, 3);
+    let berlin = works.iter().find(|w| w.album.as_deref() == Some("Symphonies (Berlin)")).unwrap();
+    assert_eq!(berlin.performer.as_deref(), Some("Berliner Philharmoniker"));
+
+    // Movement order, not track order.
+    let t = lib.work_tracks(&berlin.title, berlin.album_id).unwrap();
+    let names: Vec<_> = t.iter().map(|t| (t.movement_no, t.movement.clone().unwrap())).collect();
+    assert_eq!(names, [(Some(1), "Allegro con brio".to_string()), (Some(2), "Andante con moto".to_string())]);
+    let t = lib.work_tracks(&vienna.title, vienna.album_id).unwrap();
+    assert_eq!(t[2].movement.as_deref(), Some("Scherzo. Allegro"));
+    assert_eq!(t[2].title, "Symphony No. 5 in C minor, Op. 67: III. Scherzo. Allegro", "title kept as tagged");
+
+    assert_eq!(lib.works(Some("ludwig van beethoven")).unwrap().len(), 2);
+    assert!(lib.works(Some("Mozart")).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

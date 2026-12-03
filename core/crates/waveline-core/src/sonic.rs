@@ -365,13 +365,11 @@ pub fn analyze_samples(x: &[f32]) -> SonicFeatures {
     vector.push(dynamics_db);
     vector.push(onset_rate);
     vector.push(if key < 12 { 1.0 } else { 0.0 });
-    for c in 1..MFCCS {
-        vector.push((mfcc_sum[c] / n) as f32);
-    }
-    for c in 1..MFCCS {
-        let mean = mfcc_sum[c] / n;
-        vector.push(((mfcc_sq[c] / n - mean * mean).max(0.0)).sqrt() as f32);
-    }
+    vector.extend(mfcc_sum[1..].iter().map(|s| (s / n) as f32));
+    vector.extend(mfcc_sum[1..].iter().zip(&mfcc_sq[1..]).map(|(s, sq)| {
+        let mean = s / n;
+        ((sq / n - mean * mean).max(0.0)).sqrt() as f32
+    }));
 
     SonicFeatures {
         bpm,
@@ -424,8 +422,8 @@ fn tempo(onset: &[f32]) -> (f32, f32) {
         })
         .collect();
 
-    // Autocorrelation up to four beats at 60 BPM.
-    let max_lag = ((60.0 / 60.0) * FPS * 4.0).ceil() as usize + 2;
+    // Autocorrelation up to four beats at 60 BPM (one beat = one second).
+    let max_lag = (FPS * 4.0).ceil() as usize + 2;
     let max_lag = max_lag.min(env.len() - 1);
     let acf: Vec<f64> = (0..=max_lag)
         .map(|lag| env[lag..].iter().zip(env.iter()).map(|(a, b)| (*a as f64) * (*b as f64)).sum::<f64>())
@@ -686,8 +684,9 @@ mod tests {
     #[test]
     fn busy_loud_music_has_more_energy_than_a_quiet_drone() {
         let busy = analyze_samples(&clicks(160.0, 20.0).iter().map(|s| s * 3.0).collect::<Vec<_>>());
-        let drone: Vec<f32> =
-            (0..RATE as usize * 20).map(|i| 0.01 * (i as f32 * 220.0 * 6.283 / RATE as f32).sin()).collect();
+        let drone: Vec<f32> = (0..RATE as usize * 20)
+            .map(|i| 0.01 * (i as f32 * 220.0 * std::f32::consts::TAU / RATE as f32).sin())
+            .collect();
         let quiet = analyze_samples(&drone);
         assert!(busy.energy > quiet.energy + 0.3, "{} vs {}", busy.energy, quiet.energy);
         assert_eq!(busy.vector.len(), VECTOR_LEN);

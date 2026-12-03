@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     has_lyrics INTEGER NOT NULL DEFAULT 0,
     has_artwork INTEGER NOT NULL DEFAULT 0,
     work TEXT, movement TEXT, conductor TEXT, comment TEXT, mbid TEXT,
+    movement_no INTEGER,
     rating INTEGER,
     favourite INTEGER NOT NULL DEFAULT 0,
     added_at INTEGER NOT NULL,
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 );
 CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album_id, disc_no, track_no);
 CREATE INDEX IF NOT EXISTS tracks_folder ON tracks(folder_id);
+CREATE INDEX IF NOT EXISTS tracks_work ON tracks(work, album_id);
 CREATE TABLE IF NOT EXISTS track_artists (
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
     artist_id INTEGER NOT NULL REFERENCES artists(id),
@@ -167,6 +169,11 @@ pub struct Track {
     pub play_count: u32,
     pub last_played: Option<i64>,
     pub added_at: i64,
+    /// Classical: the work this track is a movement of ("Symphony No. 5 in C minor").
+    pub work: Option<String>,
+    pub movement: Option<String>,
+    pub movement_no: Option<u32>,
+    pub conductor: Option<String>,
 }
 
 impl Track {
@@ -294,7 +301,8 @@ pub(crate) const TRACK_SELECT: &str = "
            (SELECT group_concat(a.name, char(31)) FROM track_artists ta JOIN artists a ON a.id = ta.artist_id
               WHERE ta.track_id = t.id AND ta.role = 0 ORDER BY ta.position),
            (SELECT count(*) FROM plays p WHERE p.track_id = t.id AND p.completed = 1),
-           (SELECT max(played_at) FROM plays p WHERE p.track_id = t.id)
+           (SELECT max(played_at) FROM plays p WHERE p.track_id = t.id),
+           t.work, t.movement, t.movement_no, t.conductor
     FROM tracks t LEFT JOIN albums al ON al.id = t.album_id";
 
 pub(crate) fn row_to_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
@@ -329,6 +337,10 @@ pub(crate) fn row_to_track(r: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
         artists: artists.map(|s| s.split('\u{1f}').map(String::from).collect()).unwrap_or_default(),
         play_count: r.get(24)?,
         last_played: r.get(25)?,
+        work: r.get(26)?,
+        movement: r.get(27)?,
+        movement_no: r.get(28)?,
+        conductor: r.get(29)?,
     })
 }
 
@@ -346,6 +358,17 @@ impl Library {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < SCHEMA_VERSION {
+            if version > 0 && version < 3 {
+                // v3: movement numbers, and work/movement derived from titles. Re-read every
+                // file's tags on the next scan (mtime 0 never matches) to fill them in.
+                let has: bool =
+                    conn.prepare("SELECT 1 FROM pragma_table_info('tracks') WHERE name = 'movement_no'")?.exists([])?;
+                if !has {
+                    conn.execute_batch(
+                        "ALTER TABLE tracks ADD COLUMN movement_no INTEGER; UPDATE tracks SET mtime = 0;",
+                    )?;
+                }
+            }
             conn.execute_batch(SCHEMA)?;
             conn.execute_batch(super::features::SCHEMA)?;
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
@@ -510,6 +533,8 @@ impl Library {
                 tx.last_insert_rowid()
             }
         };
+
+        tx.execute("UPDATE tracks SET movement_no = ?2 WHERE id = ?1", params![id, tags.movement_no])?;
 
         let link = |names: &[String], role: ArtistRole| -> Result<()> {
             for (pos, name) in names.iter().enumerate() {
@@ -1059,6 +1084,34 @@ pub type LoudnessCandidate = (i64, PathBuf, Option<i64>, bool);
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn upgrades_a_v2_library() {
+        // A v2 database: same schema minus movement_no, the work index and track_features.
+        let conn = Connection::open_in_memory().unwrap();
+        let v2 = SCHEMA
+            .replace("    movement_no INTEGER,\n", "")
+            .replace("CREATE INDEX IF NOT EXISTS tracks_work ON tracks(work, album_id);", "");
+        conn.execute_batch(&v2).unwrap();
+        conn.execute_batch(
+            "PRAGMA user_version = 2;
+             INSERT INTO folders(id, path) VALUES (1, '/m');
+             INSERT INTO tracks(path, folder_id, size, mtime, title, duration, codec, added_at, updated_at)
+             VALUES ('/m/a.flac', 1, 10, 12345, 'A', 1.0, 'flac', 0, 0);",
+        )
+        .unwrap();
+        let lib = Library::init(conn).unwrap();
+        let (mtime, mv): (i64, Option<i64>) =
+            lib.conn.query_row("SELECT mtime, movement_no FROM tracks", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((mtime, mv), (0, None), "tags re-read on next scan");
+        let version: i32 = lib.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(lib.features_coverage().unwrap(), (0, 1));
+        // Opening again changes nothing.
+        let t = lib.track_by_path(Path::new("/m/a.flac")).unwrap().unwrap();
+        assert_eq!(t.title, "A");
+    }
+
     use super::*;
 
     #[test]

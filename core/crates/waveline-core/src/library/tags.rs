@@ -124,6 +124,8 @@ pub struct TrackTags {
     pub conductor: Option<String>,
     pub work: Option<String>,
     pub movement: Option<String>,
+    #[serde(default)]
+    pub movement_no: Option<u32>,
     pub year: Option<i32>,
     pub track_number: Option<u32>,
     pub track_total: Option<u32>,
@@ -145,6 +147,57 @@ pub struct TrackTags {
 fn leading_number(s: &str) -> Option<u32> {
     let digits: String = s.trim().chars().take_while(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
+}
+
+/// Roman numerals I–XXXIX (movement numbers).
+fn roman(s: &str) -> Option<u32> {
+    let mut total = 0u32;
+    let mut prev = 0u32;
+    for c in s.chars().rev() {
+        let v = match c.to_ascii_uppercase() {
+            'I' => 1,
+            'V' => 5,
+            'X' => 10,
+            _ => return None,
+        };
+        if v < prev {
+            total = total.checked_sub(v)?;
+        } else {
+            total += v;
+            prev = v;
+        }
+    }
+    (1..40).contains(&total).then_some(total)
+}
+
+/// "I. Allegro", "3. Menuetto", "IV - Finale" → (number, name).
+pub fn movement_number(s: &str) -> Option<(u32, String)> {
+    let s = s.trim();
+    let end = s.find(|c: char| !c.is_ascii_alphanumeric())?;
+    let (head, rest) = s.split_at(end);
+    let n = head.parse::<u32>().ok().filter(|n| (1..100).contains(n)).or_else(|| roman(head))?;
+    let rest = rest.trim_start();
+    let name = rest.strip_prefix('.').or_else(|| rest.strip_prefix('-')).or_else(|| rest.strip_prefix(':'))?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| (n, name.to_string()))
+}
+
+/// Classical titles that name the work and the movement: "Symphony No. 5 in C minor, Op. 67:
+/// I. Allegro con brio" → ("Symphony No. 5 in C minor, Op. 67", "Allegro con brio", 1). Needs
+/// a numbered movement after the separator, so ordinary titles with a colon are left alone.
+pub fn split_work_title(title: &str) -> Option<(String, String, u32)> {
+    for sep in [": ", " - ", " – "] {
+        if let Some(pos) = title.rfind(sep) {
+            let (work, movement) = (title[..pos].trim(), &title[pos + sep.len()..]);
+            if work.len() < 3 {
+                continue;
+            }
+            if let Some((n, name)) = movement_number(movement) {
+                return Some((work.to_string(), name, n));
+            }
+        }
+    }
+    None
 }
 
 fn number_total(s: &str) -> (Option<u32>, Option<u32>) {
@@ -218,6 +271,20 @@ pub fn read(path: &Path, split: &SplitConfig) -> Result<TrackTags> {
     t.conductor = first(ItemKey::Conductor);
     t.work = first(ItemKey::Work);
     t.movement = first(ItemKey::Movement);
+    t.movement_no = first(ItemKey::MovementNumber).and_then(|s| number_total(&s).0);
+    // "I. Allegro" as the movement name: take the number from it, keep the name.
+    if let Some((n, name)) = t.movement.as_deref().and_then(movement_number) {
+        t.movement_no = t.movement_no.or(Some(n));
+        t.movement = Some(name);
+    }
+    // No work tag: many classical rips put "Work: I. Movement" in the title.
+    if t.work.is_none() {
+        if let Some((work, movement, n)) = t.title.as_deref().and_then(split_work_title) {
+            t.work = Some(work);
+            t.movement = t.movement.take().or(Some(movement));
+            t.movement_no = t.movement_no.or(Some(n));
+        }
+    }
     t.year = [ItemKey::Year, ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::OriginalReleaseDate]
         .into_iter()
         .find_map(|k| first(k).and_then(|s| year_from(&s)));
@@ -374,6 +441,26 @@ pub fn write(path: &Path, edit: &TagEdit) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn classical_titles_split_into_work_and_movement() {
+        assert_eq!(
+            split_work_title("Symphony No. 5 in C minor, Op. 67: I. Allegro con brio"),
+            Some(("Symphony No. 5 in C minor, Op. 67".into(), "Allegro con brio".into(), 1))
+        );
+        assert_eq!(
+            split_work_title("Cello Suite No. 1 in G major, BWV 1007 - IV. Sarabande"),
+            Some(("Cello Suite No. 1 in G major, BWV 1007".into(), "Sarabande".into(), 4))
+        );
+        assert_eq!(split_work_title("Piano Sonata No. 14: 3. Presto agitato").unwrap().2, 3);
+        // Ordinary titles stay whole.
+        assert_eq!(split_work_title("Interlude: Rain"), None);
+        assert_eq!(split_work_title("Mix - Live"), None);
+        assert_eq!(split_work_title("Track 1"), None);
+        assert_eq!(movement_number("XIV. Fuga"), Some((14, "Fuga".into())));
+        assert_eq!(movement_number("Dixie: something"), None);
+    }
+
     use super::*;
 
     #[test]
