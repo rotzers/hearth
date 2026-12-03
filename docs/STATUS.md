@@ -2,6 +2,7 @@
 
 As of 3 December 2026. "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
 written but **not yet compiled or run** (the development sandbox could not install Flutter).
+The same goes for the Kotlin and Swift files in `app/native` (widgets, floating lyrics).
 
 ## Month-1 spike (go/no-go gate)
 
@@ -43,13 +44,17 @@ written but **not yet compiled or run** (the development sandbox could not insta
 | Smart playlists (rules, nested groups) and listening mixes | Done | Done | |
 | M3U/M3U8 import/export, relative paths | Done | Done | |
 | One-file backup, path remapping on restore | Done | Backup only | |
-| Synced lyrics (LRC, enhanced word timing, sidecar, embedded) | Done | Done | Editor UI and floating window not started |
+| Synced lyrics (LRC, enhanced word timing, sidecar, embedded) | Done | Done | |
+| Lyrics editor: tap-to-sync, shift all, save as .lrc or in tags | Done (tested for FLAC, MP3, M4A, Opus) | Done | |
+| Floating lyrics | — | Android overlay (native); desktop mini lyrics window | |
 | Online lyrics (LRCLIB, opt-in, cached) | Done | Done | |
 | Lyric line on car/watch/lock-screen displays | Done (desktop, verified on MPRIS) | Done (mobile, audio_service) | |
 | Dark / OLED / album-art colours / Material You | — | Done | |
+| Custom layouts: tab order/visibility, Now Playing style (cover/lyrics/queue), cover shape, text size | — | Done | |
+| Home-screen widgets | C entry points for iOS (tested) | Android done; iOS sources + Xcode guide (docs/WIDGETS.md) | |
+| Lock-screen artwork | — | Done | Was missing before |
 | Android Auto browsing, CarPlay | — | Wired via audio_service | Needs device testing; CarPlay needs Apple entitlement |
 | Media buttons, auto-pause on disconnect | Desktop: media keys via MPRIS/SMTC; device-loss auto-pause | Mobile via audio_session | |
-| Widgets, custom layouts, floating lyrics | Not started | Not started | Phase 3 |
 | Device-to-device sync, LAN remote, sonic analysis, classical mode | Not started | — | Phase 4 |
 
 ## Next steps
@@ -61,4 +66,6 @@ written but **not yet compiled or run** (the development sandbox could not insta
 3. Check Windows media controls (SMTC) on a real Windows machine: media overlay, keyboard media
    keys, lyric line.
 4. Apply for the CarPlay audio entitlement.
-5. Phase 3: home-screen widgets, floating lyrics window, lyrics editor.
+5. Flutter 3.50 deprecated the built-in Material library in favour of a separate package; move
+   the imports over before it is removed.
+6. Phase 4: device-to-device sync, LAN remote, sonic analysis, classical mode.

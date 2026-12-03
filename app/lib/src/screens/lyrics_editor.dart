@@ -52,14 +52,18 @@ class _LyricsEditorScreenState extends State<LyricsEditorScreen> with SingleTick
     });
     core.lyrics(trackId: widget.trackId).then((l) {
       if (!mounted) return;
+      // Fill the text while still "loading" so the change listener ignores it.
+      if (l != null) _text.text = l.synced ? core.linesToLrc(lines: l.lines) : (l.plain ?? '');
       setState(() {
         _loading = false;
         _source = l?.source;
-        if (l == null) return;
-        _text.text = l.synced ? core.linesToLrc(lines: l.lines) : (l.plain ?? '');
+        _dirty = false;
       });
     });
-    _text.addListener(() => _dirty = true);
+    // setState so PopScope.canPop follows typing.
+    _text.addListener(() {
+      if (!_dirty && !_loading && mounted) setState(() => _dirty = true);
+    });
   }
 
   @override
@@ -86,9 +90,11 @@ class _LyricsEditorScreenState extends State<LyricsEditorScreen> with SingleTick
 
   void _textFromLines() {
     final timed = _lines.every((l) => l.time != null);
-    _text.text = timed
+    final text = timed
         ? core.linesToLrc(lines: [for (final l in _lines) core.LyricLineDto(timeSecs: l.time!, text: l.text)])
         : _lines.map((l) => l.time == null ? l.text : '[${core.lrcTimestamp(secs: l.time!)}]${l.text}').join('\n');
+    // Only a real change counts as an edit (switching tabs alone shouldn't).
+    if (text != _text.text) _text.text = text;
   }
 
   bool get _isOurTrack => core.status().trackId == widget.trackId;
@@ -141,7 +147,7 @@ class _LyricsEditorScreenState extends State<LyricsEditorScreen> with SingleTick
     }
     try {
       final saved = await core.saveLyrics(trackId: widget.trackId, text: _text.text, target: target);
-      _dirty = false;
+      setState(() => _dirty = false);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(saved == null

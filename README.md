@@ -15,8 +15,11 @@ real library database. Flutter UI, Rust audio and library core. Licensed MPL-2.0
 | `core/crates/waveline-cli` | `waveline` command-line tool for trying the core without the app |
 | `app/rust` | flutter_rust_bridge crate: the API the Flutter app calls |
 | `app/lib` | Flutter UI |
+| `app/native` | Kotlin and Swift that `flutter create` doesn't generate: home-screen widgets, floating lyrics overlay |
 | `scripts/bootstrap_app.sh` | One-time Flutter setup: platform folders, cargokit, manifests, bindings |
-| `scripts/platform_setup.py` | Patches Android/iOS/macOS project files (background audio, Android Auto, …) |
+| `scripts/platform_setup.py` | Patches Android/iOS/macOS project files (background audio, Android Auto, …) and copies in `app/native` |
+| `docs/STATUS.md` | What's done, what's tested, what's next |
+| `docs/WIDGETS.md` | Widgets, including the one-time Xcode step for iOS |
 
 ## Core: build and test
 
@@ -28,7 +31,7 @@ it. The MPRIS test needs `dbus-daemon` and `gdbus` and skips itself without them
 
 ```sh
 cd core
-cargo test --workspace        # 77 tests: gapless per format, engine, library, analysis, MPRIS
+cargo test --workspace        # 81 tests: gapless per format, engine, library, analysis, lyrics, MPRIS
 cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check licenses     # no GPL/AGPL dependencies (App Store compatibility)
 ```
