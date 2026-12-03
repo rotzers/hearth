@@ -10,7 +10,7 @@ use waveline_core::dsp::gain::ReplayGainInfo;
 use waveline_core::engine::player::PlaybackState;
 use waveline_core::engine::{
     Backend, EngineSettings, EnqueuePosition, Player, PlayerConfig, PlayerEvent, QueueItem, RenderEvent, Renderer,
-    RepeatMode, SleepTimer,
+    RepeatMode, ShuffleMode, SleepTimer,
 };
 
 const CD: AudioFormat = AudioFormat { sample_rate: 44_100, channels: 2 };
@@ -361,4 +361,100 @@ fn player_pause_seek_and_skip() {
     let s = player.status();
     assert_eq!(s.queue_index, Some(1));
     assert!(s.position_secs < 0.4);
+}
+
+fn tagged(path: std::path::PathBuf, artist: &str, album: &str, n: u32) -> QueueItem {
+    let mut q = QueueItem::from_path(path);
+    q.artist = Some(artist.into());
+    q.album_key = Some(album.into());
+    q.track_number = Some(n);
+    q
+}
+
+#[test]
+fn smart_shuffle_spreads_artists() {
+    let artists = ["A", "B", "C", "D"];
+    let queue: Vec<QueueItem> =
+        (0..20).map(|i| tagged(format!("/x/{i}.flac").into(), artists[i % 4], "x", i as u32)).collect();
+    for seed in 1..=25u64 {
+        let mut s = transparent();
+        s.shuffle = true;
+        s.shuffle_mode = ShuffleMode::Smart;
+        let mut r = Renderer::new(CD, s);
+        r.seed(seed * 7919);
+        r.set_queue(queue.clone(), 3);
+        let order = r.order().to_vec();
+        assert_eq!(order[0], 3);
+        let mut sorted = order.clone();
+        sorted.sort();
+        assert_eq!(sorted, (0..20).collect::<Vec<_>>());
+        let clashes = order.windows(2).filter(|w| queue[w[0]].artist == queue[w[1]].artist).count();
+        assert_eq!(clashes, 0, "seed {seed}: {order:?}");
+    }
+}
+
+#[test]
+fn album_shuffle_keeps_albums_together() {
+    let mut queue = Vec::new();
+    for (a, album) in ["X", "Y", "Z", "W"].iter().enumerate() {
+        for t in 1..=3 {
+            queue.push(tagged(format!("/{album}/{t}.flac").into(), "artist", album, t));
+        }
+        let _ = a;
+    }
+    let mut s = transparent();
+    s.shuffle = true;
+    s.shuffle_mode = ShuffleMode::Albums;
+    let mut r = Renderer::new(CD, s);
+    r.seed(99);
+    r.set_queue(queue.clone(), 4); // album Y, track 2
+    let order = r.order().to_vec();
+    assert_eq!(&order[..3], &[3, 4, 5], "current album first, in order");
+    assert_eq!(r.current_queue_index(), Some(4));
+    for chunk in order.chunks(3) {
+        let album = &queue[chunk[0]].album_key;
+        assert!(chunk.iter().all(|&i| &queue[i].album_key == album));
+        assert!(chunk.windows(2).all(|w| w[1] == w[0] + 1));
+    }
+}
+
+#[test]
+fn start_offset_and_per_track_eq() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let a = tone(1000, 1.0, "flac");
+    // Bookmark: start 0.5 s into a 1 s track.
+    let mut it = item(a.clone());
+    it.start_secs = Some(0.5);
+    let mut r = Renderer::new(CD, transparent());
+    r.set_queue(vec![it], 0);
+    assert_eq!(render_all(&mut r).len() / 2, 22_050);
+    assert!(matches!(r.take_events()[0], RenderEvent::TrackStarted { offset_secs, .. } if (offset_secs - 0.5).abs() < 1e-9));
+
+    // Track 1 carries a -12 dB cut at 1 kHz, track 2 uses the (flat) default.
+    let mut cut = transparent().eq;
+    cut.enabled = true;
+    cut.auto_preamp = false;
+    cut.bands[5].gain_db = -12.0;
+    let mut first = item(a.clone());
+    first.eq = Some(cut.clone());
+    let mut r = Renderer::new(CD, transparent());
+    r.set_queue(vec![first, item(a.clone())], 0);
+    let out = render_all(&mut r);
+    let half = out.len() / 2;
+    let (q1, q2) = (rms(&out[8_000..half - 8_000]), rms(&out[half + 8_000..out.len() - 8_000]));
+    assert!(q1 < q2 * 0.35, "track EQ not applied: {q1} vs {q2}");
+
+    // A device EQ overrides the track's own EQ.
+    let mut s = transparent();
+    let mut boost = cut.clone();
+    boost.bands[5].gain_db = 0.0;
+    s.device_eq = Some(boost);
+    let mut first = item(a.clone());
+    first.eq = Some(cut);
+    let mut r = Renderer::new(CD, s);
+    r.set_queue(vec![first], 0);
+    let level = rms(&render_all(&mut r)[8_000..80_000]);
+    assert!((level / q2 - 1.0).abs() < 0.05, "device EQ should win: {level} vs {q2}");
 }

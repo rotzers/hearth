@@ -39,6 +39,12 @@ pub struct QueueItem {
     pub track_number: Option<u32>,
     #[serde(default)]
     pub replay_gain: ReplayGainInfo,
+    /// Start this far into the track (long-track bookmarks). Used once, then cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_secs: Option<f64>,
+    /// EQ for this track (album/genre binding). `None` uses the default EQ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eq: Option<EqSettings>,
 }
 
 impl QueueItem {
@@ -53,6 +59,8 @@ impl QueueItem {
             disc_number: None,
             track_number: None,
             replay_gain: ReplayGainInfo::default(),
+            start_secs: None,
+            eq: None,
         }
     }
 
@@ -81,6 +89,19 @@ pub enum RepeatMode {
     Off,
     All,
     One,
+}
+
+/// How shuffle orders the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShuffleMode {
+    /// Uniform random order.
+    Tracks,
+    /// Random, but never the same artist twice in a row when it can be avoided.
+    #[default]
+    Smart,
+    /// Shuffle whole albums; tracks inside an album keep their order.
+    Albums,
 }
 
 /// Where to insert enqueued tracks.
@@ -119,6 +140,12 @@ pub struct EngineSettings {
     pub mono: bool,
     pub repeat: RepeatMode,
     pub shuffle: bool,
+    #[serde(default)]
+    pub shuffle_mode: ShuffleMode,
+    /// EQ bound to the current output device (e.g. headphone correction). Overrides per-track
+    /// and default EQ. Set by the app when the device changes; not a user setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_eq: Option<EqSettings>,
 }
 
 impl Default for EngineSettings {
@@ -136,6 +163,8 @@ impl Default for EngineSettings {
             mono: false,
             repeat: RepeatMode::Off,
             shuffle: false,
+            shuffle_mode: ShuffleMode::Smart,
+            device_eq: None,
         }
     }
 }

@@ -23,6 +23,15 @@ const KEY_ENGINE: &str = "engine_settings";
 const KEY_SCAN: &str = "scan_options";
 const KEY_PRESETS: &str = "eq_user_presets";
 const KEY_QUEUE: &str = "saved_queue";
+const KEY_BOOKMARK_MIN: &str = "bookmark_min_secs";
+const KEY_EQ_PROFILES: &str = "eq_profiles";
+
+/// Tracks at least this long remember their position (DJ mixes, audiobooks, live sets).
+pub const DEFAULT_BOOKMARK_MIN_SECS: f64 = 20.0 * 60.0;
+
+fn bookmark_min(lib: &Library) -> f64 {
+    lib.get_json(KEY_BOOKMARK_MIN).ok().flatten().unwrap_or(DEFAULT_BOOKMARK_MIN_SECS)
+}
 
 /// Events for the UI: player events plus library notifications.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -32,6 +41,90 @@ pub enum CoreEvent {
     ScanProgress { phase: String, done: u32, total: u32 },
     ScanFinished { report: ScanReport },
     PlayRecorded { track_id: i64, completed: bool },
+}
+
+/// Where EQ presets apply automatically. Values are preset names (built-in or user).
+/// Priority: device, then album, then genre, then the default EQ.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EqProfiles {
+    /// Output device name → preset.
+    #[serde(default)]
+    pub devices: std::collections::BTreeMap<String, String>,
+    /// Album id → preset.
+    #[serde(default)]
+    pub albums: std::collections::BTreeMap<i64, String>,
+    /// Genre (case-insensitive) → preset.
+    #[serde(default)]
+    pub genres: std::collections::BTreeMap<String, String>,
+}
+
+/// Profiles with presets resolved, for building queue items.
+struct ResolvedProfiles {
+    profiles: EqProfiles,
+    presets: Vec<EqSettings>,
+}
+
+impl ResolvedProfiles {
+    fn preset(&self, name: &str) -> Option<EqSettings> {
+        self.presets.iter().find(|p| p.name == name).map(|p| EqSettings { enabled: true, ..p.clone() })
+    }
+
+    fn eq_for_track(&self, lib: &Library, t: &Track) -> Option<EqSettings> {
+        if let Some(name) = t.album_id.and_then(|a| self.profiles.albums.get(&a)) {
+            return self.preset(name);
+        }
+        if self.profiles.genres.is_empty() {
+            return None;
+        }
+        let genres = lib.track_genres(t.id).unwrap_or_default();
+        genres
+            .iter()
+            .find_map(|g| self.profiles.genres.iter().find(|(k, _)| k.eq_ignore_ascii_case(g)).map(|(_, v)| v))
+            .and_then(|name| self.preset(name))
+    }
+
+    fn eq_for_device(&self, device: Option<&str>) -> Option<EqSettings> {
+        device.and_then(|d| self.profiles.devices.get(d)).and_then(|name| self.preset(name))
+    }
+}
+
+fn resolve_profiles(lib: &Library) -> ResolvedProfiles {
+    let mut presets = presets::builtin();
+    presets.extend(lib.get_json::<Vec<EqSettings>>(KEY_PRESETS).ok().flatten().unwrap_or_default());
+    ResolvedProfiles { profiles: lib.get_json(KEY_EQ_PROFILES).ok().flatten().unwrap_or_default(), presets }
+}
+
+/// Record a play and update the long-track bookmark for a track that stopped being heard.
+fn record_listen(lib: &Library, prev: &crate::engine::PreviousTrack, tx: &Sender<CoreEvent>) {
+    let Some(id) = prev.track_id else { return };
+    let secs = prev.played_secs;
+    let full = prev.duration_secs.map(|d| secs >= d - 0.5).unwrap_or(false);
+    let skipped = !full && secs < 30.0;
+    let completed = !skipped && (prev.duration_secs.map(|d| secs >= d * 0.5).unwrap_or(false) || secs >= 240.0);
+    if secs >= 1.0 && lib.record_play(id, secs, skipped, None).is_ok() {
+        let _ = tx.send(CoreEvent::PlayRecorded { track_id: id, completed });
+    }
+    // Long tracks: remember where we stopped, forget once finished.
+    if let Some(d) = prev.duration_secs.filter(|d| *d >= bookmark_min(lib)) {
+        let r = if worth_bookmarking(secs, d) { lib.set_bookmark(id, secs) } else { lib.clear_bookmark(id) };
+        if let Err(e) = r {
+            log::warn!("bookmark: {e}");
+        }
+    }
+}
+
+/// A position is worth remembering unless it's at the very start or practically the end.
+fn worth_bookmarking(secs: f64, duration: f64) -> bool {
+    secs >= (duration * 0.01).min(5.0) && secs < duration - (duration * 0.05).min(30.0)
+}
+
+/// Apply the EQ bound to the current output device (or remove a stale one).
+fn apply_device_eq(lib: &Library, player: &Player) {
+    let device = player.status().device;
+    let wanted = resolve_profiles(lib).eq_for_device(device.as_deref());
+    if player.status().settings.device_eq != wanted {
+        player.update_settings(|s| s.device_eq = wanted);
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -88,6 +181,7 @@ impl Core {
             stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         core.start_pump();
+        apply_device_eq(&core.library.lock(), &core.player);
         core.restore_queue();
         Ok(core)
     }
@@ -122,18 +216,16 @@ impl Core {
                 .spawn(move || {
                     while !stop.load(std::sync::atomic::Ordering::Acquire) {
                         let Some(ev) = player.wait_event(Duration::from_millis(250)) else { continue };
-                        if let PlayerEvent::TrackChanged { previous: Some(prev), .. } = &ev {
-                            let id = player.queue().get(prev.queue_index).and_then(|q| q.track_id);
-                            if let Some(id) = id {
-                                let secs = prev.played_secs;
-                                let full = prev.duration_secs.map(|d| secs >= d - 0.5).unwrap_or(false);
-                                let skipped = !full && secs < 30.0;
-                                let completed = !skipped
-                                    && (prev.duration_secs.map(|d| secs >= d * 0.5).unwrap_or(false) || secs >= 240.0);
-                                if library.lock().record_play(id, secs, skipped, None).is_ok() {
-                                    let _ = tx.send(CoreEvent::PlayRecorded { track_id: id, completed });
-                                }
-                            }
+                        let finished_track = match &ev {
+                            PlayerEvent::TrackChanged { previous: Some(prev), .. } => Some(*prev),
+                            PlayerEvent::Stopped { previous: Some(prev) } => Some(*prev),
+                            _ => None,
+                        };
+                        if let Some(prev) = finished_track {
+                            record_listen(&library.lock(), &prev, &tx);
+                        }
+                        if matches!(ev, PlayerEvent::OutputChanged { .. }) {
+                            apply_device_eq(&library.lock(), &player);
                         }
                         let _ = tx.send(CoreEvent::Player { event: ev });
                     }
@@ -312,15 +404,62 @@ impl Core {
 
     // ----- playback ---------------------------------------------------------------------------
 
+    fn eq_profiles_with(&self, lib: &Library) -> ResolvedProfiles {
+        resolve_profiles(lib)
+    }
+
+    pub fn eq_profiles(&self) -> Result<EqProfiles> {
+        Ok(self.library.lock().get_json(KEY_EQ_PROFILES)?.unwrap_or_default())
+    }
+
+    /// Save EQ bindings. The device binding applies immediately; album and genre bindings apply
+    /// to tracks queued from now on.
+    pub fn set_eq_profiles(&self, profiles: &EqProfiles) -> Result<()> {
+        let lib = self.library.lock();
+        lib.set_json(KEY_EQ_PROFILES, profiles)?;
+        apply_device_eq(&lib, &self.player);
+        Ok(())
+    }
+
+    /// Queue items for library tracks, with bookmarks and per-track EQ applied.
+    fn queue_items(&self, lib: &Library, tracks: &[Track]) -> Vec<QueueItem> {
+        let min = bookmark_min(lib);
+        let profiles = self.eq_profiles_with(lib);
+        tracks
+            .iter()
+            .map(|t| {
+                let mut q = t.to_queue_item();
+                if t.duration_secs >= min {
+                    q.start_secs = lib.bookmark(t.id).ok().flatten();
+                }
+                q.eq = profiles.eq_for_track(lib, t);
+                q
+            })
+            .collect()
+    }
+
+    /// Change the long-track threshold (seconds).
+    pub fn set_bookmark_min_secs(&self, secs: f64) -> Result<()> {
+        self.library.lock().set_json(KEY_BOOKMARK_MIN, &secs.max(0.0))
+    }
+
     pub fn play_tracks(&self, ids: &[i64], start: usize) -> Result<()> {
-        let tracks = self.library.lock().tracks_by_ids(ids)?;
-        self.player.set_queue(tracks.iter().map(Track::to_queue_item).collect(), start, true);
+        let items = {
+            let lib = self.library.lock();
+            let tracks = lib.tracks_by_ids(ids)?;
+            self.queue_items(&lib, &tracks)
+        };
+        self.player.set_queue(items, start, true);
         Ok(())
     }
 
     pub fn play_album(&self, album_id: i64, start: usize) -> Result<()> {
-        let tracks = self.library.lock().album_tracks(album_id)?;
-        self.player.set_queue(tracks.iter().map(Track::to_queue_item).collect(), start, true);
+        let items = {
+            let lib = self.library.lock();
+            let tracks = lib.album_tracks(album_id)?;
+            self.queue_items(&lib, &tracks)
+        };
+        self.player.set_queue(items, start, true);
         Ok(())
     }
 
@@ -328,21 +467,23 @@ impl Core {
         let lib = self.library.lock();
         let items = paths
             .iter()
-            .map(|p| {
-                lib.track_by_path(p)
-                    .ok()
-                    .flatten()
-                    .map(|t| t.to_queue_item())
-                    .unwrap_or_else(|| QueueItem::from_path(p))
+            .map(|p| match lib.track_by_path(p).ok().flatten() {
+                Some(t) => self.queue_items(&lib, std::slice::from_ref(&t)).remove(0),
+                None => QueueItem::from_path(p),
             })
             .collect();
+        drop(lib);
         self.player.set_queue(items, start, true);
     }
 
     pub fn enqueue_tracks(&self, ids: &[i64], next: bool) -> Result<()> {
-        let tracks = self.library.lock().tracks_by_ids(ids)?;
+        let items = {
+            let lib = self.library.lock();
+            let tracks = lib.tracks_by_ids(ids)?;
+            self.queue_items(&lib, &tracks)
+        };
         self.player.enqueue(
-            tracks.iter().map(Track::to_queue_item).collect(),
+            items,
             if next { EnqueuePosition::Next } else { EnqueuePosition::End },
         );
         Ok(())
@@ -359,6 +500,12 @@ impl Core {
     /// Persist the queue and position so the next launch resumes where you left off.
     pub fn save_queue(&self) {
         let s = self.player.status();
+        if let Some(id) = s.queue_index.and_then(|i| self.player.queue().get(i).and_then(|q| q.track_id)) {
+            let lib = self.library.lock();
+            if s.duration_secs.map(|d| d >= bookmark_min(&lib) && worth_bookmarking(s.position_secs, d)).unwrap_or(false) {
+                let _ = lib.set_bookmark(id, s.position_secs);
+            }
+        }
         let saved = SavedQueue {
             items: self.player.queue(),
             index: s.queue_index.unwrap_or(0),

@@ -11,7 +11,7 @@ use crate::dsp::gain::ReplayGainInfo;
 use crate::engine::QueueItem;
 use crate::error::Result;
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -99,6 +99,11 @@ CREATE TABLE IF NOT EXISTS playlist_entries (
     path TEXT NOT NULL,
     PRIMARY KEY (playlist_id, position)
 );
+CREATE TABLE IF NOT EXISTS bookmarks (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    position REAL NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -176,6 +181,8 @@ impl Track {
             disc_number: self.disc_number,
             track_number: self.track_number,
             replay_gain: self.replay_gain,
+            start_secs: None,
+            eq: None,
         }
     }
 }
@@ -659,6 +666,15 @@ impl Library {
         )
     }
 
+    /// Genre names of one track.
+    pub fn track_genres(&self, track_id: i64) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT g.name FROM genres g JOIN track_genres tg ON tg.genre_id = g.id WHERE tg.track_id = ?1 ORDER BY g.name",
+        )?;
+        let rows = stmt.query_map([track_id], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn genres(&self) -> Result<Vec<Genre>> {
         let mut stmt = self.conn.prepare(
             "SELECT g.id, g.name, count(tg.track_id) FROM genres g JOIN track_genres tg ON tg.genre_id = g.id
@@ -765,6 +781,25 @@ impl Library {
             params![track_id, now(), seconds, completed, skipped, context],
         )?;
         Ok(())
+    }
+
+    /// Remember where a long track was left.
+    pub fn set_bookmark(&self, track_id: i64, position_secs: f64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO bookmarks(track_id, position, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(track_id) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at",
+            params![track_id, position_secs, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_bookmark(&self, track_id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM bookmarks WHERE track_id = ?1", [track_id])?;
+        Ok(())
+    }
+
+    pub fn bookmark(&self, track_id: i64) -> Result<Option<f64>> {
+        Ok(self.conn.query_row("SELECT position FROM bookmarks WHERE track_id = ?1", [track_id], |r| r.get(0)).optional()?)
     }
 
     pub fn set_rating(&self, track_id: i64, rating: Option<u8>) -> Result<()> {

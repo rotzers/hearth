@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use super::{EngineSettings, EnqueuePosition, QueueItem, RepeatMode, SleepTimer};
+use super::{EngineSettings, EnqueuePosition, QueueItem, RepeatMode, ShuffleMode, SleepTimer};
 use crate::decode::{AudioFormat, Decoder};
 use crate::dsp::channels;
 use crate::dsp::eq::{EqSettings, Equalizer};
@@ -336,19 +336,56 @@ impl Renderer {
 
     fn rebuild_order(&mut self, keep_current: Option<usize>) {
         let n = self.queue.len();
-        if self.settings.shuffle {
-            let mut rest: Vec<usize> = (0..n).filter(|&i| Some(i) != keep_current).collect();
-            // Fisher–Yates with a small xorshift generator (no extra dependency).
-            for i in (1..rest.len()).rev() {
-                let j = (self.next_rand() % (i as u64 + 1)) as usize;
-                rest.swap(i, j);
-            }
-            self.order = keep_current.into_iter().filter(|&i| i < n).chain(rest).collect();
-            self.cursor = 0;
-        } else {
+        let keep_current = keep_current.filter(|&i| i < n);
+        if !self.settings.shuffle {
             self.order = (0..n).collect();
             self.cursor = keep_current.unwrap_or(0).min(n.saturating_sub(1));
+            return;
         }
+        self.order = match self.settings.shuffle_mode {
+            ShuffleMode::Albums => self.album_shuffle(keep_current),
+            mode => {
+                let mut rest: Vec<usize> = (0..n).filter(|&i| Some(i) != keep_current).collect();
+                self.fisher_yates(&mut rest);
+                let mut order: Vec<usize> = keep_current.into_iter().chain(rest).collect();
+                if mode == ShuffleMode::Smart {
+                    spread_artists(&self.queue, &mut order);
+                }
+                order
+            }
+        };
+        self.cursor = keep_current.and_then(|c| self.order.iter().position(|&i| i == c)).unwrap_or(0);
+    }
+
+    fn fisher_yates(&mut self, v: &mut [usize]) {
+        // Small xorshift generator: no extra dependency, reproducible in tests with seed().
+        for i in (1..v.len()).rev() {
+            let j = (self.next_rand() % (i as u64 + 1)) as usize;
+            v.swap(i, j);
+        }
+    }
+
+    /// Albums in random order, each album's tracks in queue order. The current track's album
+    /// comes first so playback continues where it is.
+    fn album_shuffle(&mut self, keep_current: Option<usize>) -> Vec<usize> {
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut index_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (i, item) in self.queue.iter().enumerate() {
+            match item.album_key.as_deref() {
+                Some(k) => match index_of.get(k) {
+                    Some(&g) => groups[g].push(i),
+                    None => {
+                        index_of.insert(k, groups.len());
+                        groups.push(vec![i]);
+                    }
+                },
+                None => groups.push(vec![i]),
+            }
+        }
+        let first = keep_current.and_then(|c| groups.iter().position(|g| g.contains(&c)));
+        let mut rest: Vec<usize> = (0..groups.len()).filter(|&g| Some(g) != first).collect();
+        self.fisher_yates(&mut rest);
+        first.into_iter().chain(rest).flat_map(|g| groups[g].clone()).collect()
     }
 
     fn next_rand(&mut self) -> u64 {
@@ -488,13 +525,12 @@ impl Renderer {
     // ----- settings --------------------------------------------------------------------------
 
     pub fn set_settings(&mut self, settings: EngineSettings) {
-        let shuffle_changed = settings.shuffle != self.settings.shuffle;
-        if settings.eq != self.settings.eq {
-            self.eq.set_settings(settings.eq.clone());
-        }
+        let shuffle_changed = settings.shuffle != self.settings.shuffle
+            || (settings.shuffle && settings.shuffle_mode != self.settings.shuffle_mode);
         self.limiter.set_enabled(settings.limiter);
         let rg_changed = settings.replay_gain != self.settings.replay_gain;
         self.settings = settings;
+        self.refresh_eq();
         if shuffle_changed {
             let cur = self.current_queue_index();
             self.rebuild_order(cur);
@@ -509,6 +545,26 @@ impl Renderer {
                 // Already-decoded audio keeps its old gain; at most ~0.5 s.
                 v.gain = g;
             }
+        }
+    }
+
+    /// The EQ that should be active now: device binding, else the playing track's own EQ,
+    /// else the default.
+    pub fn active_eq(&self) -> &EqSettings {
+        if let Some(d) = &self.settings.device_eq {
+            return d;
+        }
+        self.current
+            .as_ref()
+            .and_then(|v| self.queue.get(v.queue_index))
+            .and_then(|q| q.eq.as_ref())
+            .unwrap_or(&self.settings.eq)
+    }
+
+    fn refresh_eq(&mut self) {
+        if self.eq.settings() != self.active_eq() {
+            let eq = self.active_eq().clone();
+            self.eq.set_settings(eq);
         }
     }
 
@@ -590,15 +646,24 @@ impl Renderer {
             };
             let gain = Self::gain_for(&self.queue, &self.order, self.cursor, &self.settings, idx);
             match Voice::open(idx, &self.queue[idx], self.fmt, gain) {
-                Ok(v) => {
+                Ok(mut v) => {
                     let duration_secs = v.duration_secs();
+                    // Resume a bookmarked long track (once).
+                    let mut offset_secs = 0.0;
+                    if let Some(start) = self.queue[idx].start_secs.take().filter(|s| *s > 0.0) {
+                        match v.seek(start) {
+                            Ok(pos) => offset_secs = pos,
+                            Err(e) => log::warn!("bookmark seek failed: {e}"),
+                        }
+                    }
                     self.events.push(RenderEvent::TrackStarted {
                         queue_index: idx,
                         at_frame: self.frames_out + self.in_render,
-                        offset_secs: 0.0,
+                        offset_secs,
                         duration_secs,
                     });
                     self.current = Some(v);
+                    self.refresh_eq();
                     return Ok(true);
                 }
                 Err(e) => {
@@ -832,6 +897,37 @@ impl Renderer {
                 self.halted = true;
                 self.events.push(RenderEvent::SleepTimerFired { at_frame: self.frames_out + frames });
             }
+        }
+    }
+}
+
+/// Reorder so the same artist doesn't play twice in a row where another choice exists.
+/// Position 0 (the current track) never moves.
+fn spread_artists(queue: &[QueueItem], order: &mut [usize]) {
+    let artist = |i: usize| queue[i].artist.as_deref().map(|a| a.to_lowercase());
+    let n = order.len();
+    for i in 1..n {
+        let prev = artist(order[i - 1]);
+        if prev.is_none() || artist(order[i]) != prev {
+            continue;
+        }
+        // Prefer a later track by someone else.
+        if let Some(j) = (i + 1..n).find(|&j| artist(order[j]) != prev) {
+            order.swap(i, j);
+            continue;
+        }
+        // Near the end: swap with an earlier slot where both tracks fit their new neighbours.
+        let here = artist(order[i]);
+        let next = order.get(i + 1).and_then(|&x| artist(x));
+        let fits = |k: usize, order: &[usize]| {
+            let cand = artist(order[k]);
+            cand != prev
+                && (next.is_none() || cand != next)
+                && artist(order[k - 1]) != here
+                && artist(order[k + 1]) != here
+        };
+        if let Some(k) = (1..i.saturating_sub(1)).find(|&k| fits(k, order)) {
+            order.swap(i, k);
         }
     }
 }
