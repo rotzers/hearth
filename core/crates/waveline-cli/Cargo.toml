@@ -11,6 +11,7 @@ name = "waveline"
 path = "src/main.rs"
 
 [dependencies]
+parking_lot.workspace = true
 waveline-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true

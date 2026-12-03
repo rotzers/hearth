@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Waveline remote</title>
+<style>
+  :root { --bg:#111318; --card:#1b1e26; --text:#e6e7ee; --muted:#9a9db0; --accent:#9fb0ff; --on-accent:#10153d; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f4fa; --card:#ffffff; --text:#1a1b22; --muted:#5a5d6b; --accent:#4f5bd5; --on-accent:#fff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text);
+         padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 15px; color: var(--muted); font-weight: 600; margin: 16px 0; letter-spacing: .04em; }
+  .card { background: var(--card); border-radius: 20px; padding: 16px; margin-bottom: 16px; }
+  .art { position: relative; width: 100%; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--bg);
+         display: grid; place-items: center; color: var(--muted); font-size: 72px; }
+  #art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #title { font-size: 20px; font-weight: 700; margin: 14px 0 2px; }
+  #artist { color: var(--muted); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .times { display:flex; justify-content:space-between; color:var(--muted); font-size: 13px; }
+  .controls { display:flex; justify-content:center; align-items:center; gap: 18px; margin: 8px 0; }
+  button { font: inherit; border: 0; border-radius: 999px; background: transparent; color: var(--text); cursor: pointer; }
+  .controls button { width: 56px; height: 56px; font-size: 26px; }
+  .controls #toggle { width: 72px; height: 72px; background: var(--accent); color: var(--on-accent); font-size: 30px; }
+  .row { display:flex; align-items:center; gap: 10px; }
+  input[type=text], input[type=search], input[inputmode=numeric] {
+    width:100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--muted); background: var(--bg); color: var(--text); font: inherit; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { padding: 10px 4px; border-bottom: 1px solid color-mix(in srgb, var(--muted) 25%, transparent); display:flex; gap:8px; align-items:center; }
+  li .t { flex:1; min-width:0; }
+  li .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li .sub { color: var(--muted); font-size: 13px; }
+  li.current .t div:first-child { color: var(--accent); font-weight: 700; }
+  li button { padding: 6px 10px; border: 1px solid var(--muted); font-size: 13px; }
+  .primary { background: var(--accent); color: var(--on-accent); padding: 12px 20px; }
+  #error { color: #ff8a80; min-height: 1.4em; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<h1>WAVELINE REMOTE</h1>
+
+<section id="login" class="card hidden">
+  <p>Enter the PIN shown in Waveline (Settings → Remote control).</p>
+  <div class="row">
+    <input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit PIN">
+    <button id="go" class="primary">Connect</button>
+  </div>
+  <p id="error"></p>
+</section>
+
+<main id="app" class="hidden">
+  <section class="card">
+    <div class="art" aria-hidden="true">♪<img id="art" alt="" class="hidden"></div>
+    <div id="title">Nothing playing</div>
+    <div id="artist"></div>
+    <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position">
+    <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+    <div class="controls">
+      <button id="prev" aria-label="Previous">⏮</button>
+      <button id="toggle" aria-label="Play or pause">▶</button>
+      <button id="next" aria-label="Next">⏭</button>
+    </div>
+    <div class="row"><span aria-hidden="true">🔈</span><input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume"><span aria-hidden="true">🔊</span></div>
+  </section>
+
+  <section class="card">
+    <input id="q" type="search" placeholder="Search your library" aria-label="Search">
+    <ul id="results"></ul>
+  </section>
+
+  <section class="card">
+    <strong>Queue</strong>
+    <ul id="queue"></ul>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -195,6 +195,8 @@ pub struct Core {
     media_controls: Mutex<Option<crate::media_controls::MediaControlsHandle>>,
     /// Set by cancel_jobs(); long library jobs check it between tracks.
     cancel: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "remote")]
+    remote: Mutex<Option<crate::remote::RemoteHandle>>,
 }
 
 impl Core {
@@ -233,6 +235,8 @@ impl Core {
             stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             media_controls: Mutex::new(None),
             cancel: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "remote")]
+            remote: Mutex::new(None),
         };
         core.start_pump();
         apply_device_eq(&core.library.lock(), &core.player);
@@ -361,29 +365,7 @@ impl Core {
     }
 
     pub fn artwork(&self, track_id: i64) -> Result<Option<(String, Vec<u8>)>> {
-        let Some(t) = self.library.lock().track(track_id)? else { return Ok(None) };
-        if let Some(art) = library::tags::embedded_artwork(&t.path) {
-            return Ok(Some(art));
-        }
-        // Folder artwork: cover.jpg, folder.jpg, front.png …
-        if let Some(dir) = t.path.parent() {
-            for name in ["cover", "folder", "front", "album", "Cover", "Folder", "Front", "AlbumArt"] {
-                for ext in ["jpg", "jpeg", "png", "webp"] {
-                    let p = dir.join(format!("{name}.{ext}"));
-                    if let Ok(bytes) = std::fs::read(&p) {
-                        let mime = if ext == "png" {
-                            "image/png"
-                        } else if ext == "webp" {
-                            "image/webp"
-                        } else {
-                            "image/jpeg"
-                        };
-                        return Ok(Some((mime.into(), bytes)));
-                    }
-                }
-            }
-        }
-        Ok(None)
+        track_artwork(&self.library, track_id)
     }
 
     /// Lyrics from a sidecar `.lrc`, the file's tags, the lyrics cache, or (only when the user
@@ -615,6 +597,30 @@ impl Core {
         Ok(report)
     }
 
+    // ----- LAN remote --------------------------------------------------------------------------
+
+    /// Start the browser remote on `port` (0 = any free port) with a fresh PIN. Restarting
+    /// changes the PIN and logs out every browser.
+    #[cfg(feature = "remote")]
+    pub fn start_remote(&self, port: u16) -> Result<crate::remote::RemoteInfo> {
+        let mut slot = self.remote.lock();
+        *slot = None; // stop the old one first so the port is free
+        let handle = crate::remote::start(self.player.clone(), self.library.clone(), port)?;
+        let info = handle.info().clone();
+        *slot = Some(handle);
+        Ok(info)
+    }
+
+    #[cfg(feature = "remote")]
+    pub fn stop_remote(&self) {
+        *self.remote.lock() = None;
+    }
+
+    #[cfg(feature = "remote")]
+    pub fn remote_info(&self) -> Option<crate::remote::RemoteInfo> {
+        self.remote.lock().as_ref().map(|h| h.info().clone())
+    }
+
     // ----- classical -----------------------------------------------------------------------------
 
     pub fn works(&self, composer: Option<&str>) -> Result<Vec<library::Work>> {
@@ -829,10 +835,6 @@ impl Core {
 
     // ----- playback ---------------------------------------------------------------------------
 
-    fn eq_profiles_with(&self, lib: &Library) -> ResolvedProfiles {
-        resolve_profiles(lib)
-    }
-
     pub fn eq_profiles(&self) -> Result<EqProfiles> {
         Ok(self.library.lock().get_json(KEY_EQ_PROFILES)?.unwrap_or_default())
     }
@@ -848,19 +850,7 @@ impl Core {
 
     /// Queue items for library tracks, with bookmarks and per-track EQ applied.
     fn queue_items(&self, lib: &Library, tracks: &[Track]) -> Vec<QueueItem> {
-        let min = bookmark_min(lib);
-        let profiles = self.eq_profiles_with(lib);
-        tracks
-            .iter()
-            .map(|t| {
-                let mut q = t.to_queue_item();
-                if t.duration_secs >= min {
-                    q.start_secs = lib.bookmark(t.id).ok().flatten();
-                }
-                q.eq = profiles.eq_for_track(lib, t);
-                q
-            })
-            .collect()
+        queue_items_for(lib, tracks)
     }
 
     /// Change the long-track threshold (seconds).
@@ -953,6 +943,10 @@ impl Core {
 impl Drop for Core {
     fn drop(&mut self) {
         *self.media_controls.lock() = None;
+        #[cfg(feature = "remote")]
+        {
+            *self.remote.lock() = None;
+        }
         self.save_queue();
         self.stop.store(true, std::sync::atomic::Ordering::Release);
         if let Some(p) = self.pump.take() {
@@ -970,4 +964,48 @@ fn default_backend() -> Backend {
     {
         Backend::Null { format: AudioFormat { sample_rate: 48_000, channels: 2 }, realtime: true }
     }
+}
+
+/// Embedded cover, or a cover image in the track's folder.
+pub(crate) fn track_artwork(library: &Mutex<Library>, track_id: i64) -> Result<Option<(String, Vec<u8>)>> {
+    let Some(t) = library.lock().track(track_id)? else { return Ok(None) };
+    if let Some(art) = library::tags::embedded_artwork(&t.path) {
+        return Ok(Some(art));
+    }
+    // Folder artwork: cover.jpg, folder.jpg, front.png …
+    if let Some(dir) = t.path.parent() {
+        for name in ["cover", "folder", "front", "album", "Cover", "Folder", "Front", "AlbumArt"] {
+            for ext in ["jpg", "jpeg", "png", "webp"] {
+                let p = dir.join(format!("{name}.{ext}"));
+                if let Ok(bytes) = std::fs::read(&p) {
+                    let mime = if ext == "png" {
+                        "image/png"
+                    } else if ext == "webp" {
+                        "image/webp"
+                    } else {
+                        "image/jpeg"
+                    };
+                    return Ok(Some((mime.into(), bytes)));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Queue entries for library tracks: resume points for long tracks, per-album/genre EQ.
+pub(crate) fn queue_items_for(lib: &Library, tracks: &[Track]) -> Vec<QueueItem> {
+    let min = bookmark_min(lib);
+    let profiles = resolve_profiles(lib);
+    tracks
+        .iter()
+        .map(|t| {
+            let mut q = t.to_queue_item();
+            if t.duration_secs >= min {
+                q.start_secs = lib.bookmark(t.id).ok().flatten();
+            }
+            q.eq = profiles.eq_for_track(lib, t);
+            q
+        })
+        .collect()
 }

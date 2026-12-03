@@ -80,6 +80,9 @@ enum Cmd {
         /// Show the current synced-lyric line as the title in system media controls.
         #[arg(long)]
         lyrics_in_metadata: bool,
+        /// Control playback from a browser on the LAN: prints the address and PIN. 0 = any port.
+        #[arg(long, value_name = "PORT")]
+        remote: Option<u16>,
     },
     /// Render files through the full engine to a WAV file (offline, faster than real time).
     Render {
@@ -205,7 +208,7 @@ fn main() -> Result<()> {
                 );
             }
         }
-        Cmd::Play { files, opts, device, sleep_minutes, no_media_controls, lyrics_in_metadata } => {
+        Cmd::Play { files, opts, device, sleep_minutes, no_media_controls, lyrics_in_metadata, remote } => {
             if files.is_empty() {
                 bail!("no files given");
             }
@@ -240,6 +243,18 @@ fn main() -> Result<()> {
                         None
                     }
                 }
+            };
+            // Files played from the command line aren't in a library: the remote can control
+            // playback but its search finds nothing.
+            let _remote = match remote {
+                Some(port) => {
+                    let lib = std::sync::Arc::new(parking_lot::Mutex::new(Library::open_in_memory()?));
+                    let h = waveline_core::remote::start(player.clone(), lib, port)?;
+                    let info = h.info();
+                    eprintln!("Remote: {}  PIN {}", info.urls.join("  or  "), info.pin);
+                    Some(h)
+                }
+                None => None,
             };
             let s = player.status();
             if let Some(fmt) = s.output {

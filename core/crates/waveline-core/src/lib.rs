@@ -13,6 +13,8 @@ pub mod library;
 pub mod lyrics;
 pub mod lyrics_online;
 pub mod media_controls;
+#[cfg(feature = "remote")]
+pub mod remote;
 pub mod sonic;
 
 pub use api::Core;
