@@ -13,6 +13,7 @@ pub mod library;
 pub mod lyrics;
 pub mod lyrics_online;
 pub mod media_controls;
+pub mod sonic;
 
 pub use api::Core;
 pub use error::{Error, Result};

@@ -11,7 +11,7 @@ use crate::dsp::gain::ReplayGainInfo;
 use crate::engine::QueueItem;
 use crate::error::Result;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS folders (
@@ -347,6 +347,7 @@ impl Library {
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version < SCHEMA_VERSION {
             conn.execute_batch(SCHEMA)?;
+            conn.execute_batch(super::features::SCHEMA)?;
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
         }
         let mut lib = Self { conn, articles: DEFAULT_ARTICLES.iter().map(|s| s.to_string()).collect() };

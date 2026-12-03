@@ -79,6 +79,12 @@ pub struct LoudnessReport {
     pub failed: Vec<(PathBuf, String)>,
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct AnalysisReport {
+    pub analyzed: u32,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
 /// A track flagged by a library check.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Finding {
@@ -187,6 +193,8 @@ pub struct Core {
     pump: Option<JoinHandle<()>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
     media_controls: Mutex<Option<crate::media_controls::MediaControlsHandle>>,
+    /// Set by cancel_jobs(); long library jobs check it between tracks.
+    cancel: std::sync::atomic::AtomicBool,
 }
 
 impl Core {
@@ -224,6 +232,7 @@ impl Core {
             pump: None,
             stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             media_controls: Mutex::new(None),
+            cancel: std::sync::atomic::AtomicBool::new(false),
         };
         core.start_pump();
         apply_device_eq(&core.library.lock(), &core.player);
@@ -604,6 +613,123 @@ impl Core {
             self.job_progress("loudness", done, total);
         }
         Ok(report)
+    }
+
+    // ----- sonic analysis ----------------------------------------------------------------------
+
+    /// Analyse every track that hasn't been (tempo, key, energy, timbre, fingerprint), using
+    /// `threads` workers (0 = one per CPU core, minus one so the UI and playback stay smooth).
+    /// Progress arrives as `JobProgress { job: "sonic" }`. Stops early, keeping what's done, when
+    /// [`Core::cancel_jobs`] is called.
+    pub fn analyze_library(&self, threads: usize) -> Result<AnalysisReport> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let todo = self.library.lock().features_candidates()?;
+        let total = todo.len();
+        let threads = if threads == 0 {
+            std::thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(1).max(1)
+        } else {
+            threads
+        }
+        .min(total.max(1));
+        self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.job_progress("sonic", 0, total);
+        let next = AtomicUsize::new(0);
+        let done = AtomicUsize::new(0);
+        let report = Mutex::new(AnalysisReport::default());
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| loop {
+                    if self.cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((id, path)) = todo.get(i) else { break };
+                    let result = crate::sonic::analyze(path);
+                    match result {
+                        Ok(f) => {
+                            if let Err(e) = self.library.lock().set_features(*id, &f) {
+                                report.lock().failed.push((path.clone(), e.to_string()));
+                            } else {
+                                report.lock().analyzed += 1;
+                            }
+                        }
+                        Err(e) => report.lock().failed.push((path.clone(), e.to_string())),
+                    }
+                    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    // Don't flood the UI: every 10 tracks and at the end.
+                    if d % 10 == 0 || d == total {
+                        self.job_progress("sonic", d, total);
+                    }
+                });
+            }
+        });
+        let report = report.into_inner();
+        self.job_progress("sonic", total, total);
+        Ok(report)
+    }
+
+    /// Ask running library jobs (sonic analysis) to stop after their current track.
+    pub fn cancel_jobs(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn track_features(&self, track_id: i64) -> Result<Option<library::TrackFeatures>> {
+        self.library.lock().track_features(track_id)
+    }
+
+    /// (analysed, total) tracks.
+    pub fn analysis_coverage(&self) -> Result<(u32, u32)> {
+        self.library.lock().features_coverage()
+    }
+
+    /// Analyse one track now if it hasn't been (used before radio from an unanalysed track).
+    fn ensure_analyzed(&self, track_id: i64) -> Result<()> {
+        let path = {
+            let lib = self.library.lock();
+            if lib.track_features(track_id)?.is_some() {
+                return Ok(());
+            }
+            lib.track(track_id)?.ok_or_else(|| Error::Other("no such track".into()))?.path
+        };
+        let f = crate::sonic::analyze(&path)?;
+        self.library.lock().set_features(track_id, &f)
+    }
+
+    /// Tracks that sound most like `track_id`, closest first.
+    pub fn similar_tracks(&self, track_id: i64, limit: usize) -> Result<Vec<Track>> {
+        self.ensure_analyzed(track_id)?;
+        let lib = self.library.lock();
+        let ids: Vec<i64> = lib.similarity_index()?.nearest(track_id, limit).into_iter().map(|(id, _)| id).collect();
+        lib.tracks_by_ids(&ids)
+    }
+
+    /// Replace the queue with a radio station seeded by `track_id` (see
+    /// [`library::SimilarityIndex::radio`]). Returns how many tracks were queued.
+    pub fn play_radio(&self, track_id: i64, count: usize) -> Result<usize> {
+        self.ensure_analyzed(track_id)?;
+        let items = {
+            let lib = self.library.lock();
+            let index = lib.similarity_index()?;
+            if index.len() < 2 {
+                return Err(Error::Other("analyse the library first (Library tools → Analyse sound)".into()));
+            }
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1);
+            let ids = index.radio(track_id, count, 0.4, seed);
+            let tracks = lib.tracks_by_ids(&ids)?;
+            self.queue_items(&lib, &tracks)
+        };
+        let n = items.len();
+        self.player.set_queue(items, 0, true);
+        Ok(n)
+    }
+
+    /// Same recording in more than one file, found by sound (needs analysis).
+    pub fn acoustic_duplicates(&self) -> Result<Vec<Vec<Track>>> {
+        let lib = self.library.lock();
+        lib.acoustic_duplicates()?.into_iter().map(|ids| lib.tracks_by_ids(&ids)).collect()
     }
 
     /// Lossless files whose spectrum looks like a lossy transcode.

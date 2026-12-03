@@ -29,6 +29,15 @@ pub enum RuleField {
     LastPlayed,
     /// Unix time the track was added; use with in_last_days / not_in_last_days.
     Added,
+    /// From sonic analysis; tracks not analysed yet never match.
+    Bpm,
+    /// Musical key: "A minor", "Am", "8A"… Use `is`, `is_not` or `compatible_with`.
+    Key,
+    /// 0–100, from sonic analysis.
+    Energy,
+    Work,
+    Movement,
+    Conductor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -44,6 +53,8 @@ pub enum RuleOp {
     Between,
     InLastDays,
     NotInLastDays,
+    /// Key only: the key itself, its relative major/minor, or a fifth away (harmonic mixing).
+    CompatibleWith,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -95,6 +106,9 @@ enum Kind {
     /// Many-to-many text: (table join SQL with `{op}` placeholder for the comparison).
     Related(&'static str),
     Number(&'static str),
+    /// A number that is NULL until measured; unmeasured tracks never match.
+    Measured(&'static str),
+    Key,
     Time(&'static str),
 }
 
@@ -126,6 +140,12 @@ fn kind(f: RuleField) -> Kind {
         BitrateKbps => Kind::Number("t.bitrate"),
         LastPlayed => Kind::Time(LAST),
         Added => Kind::Time("t.added_at"),
+        Bpm => Kind::Measured("(SELECT f.bpm FROM track_features f WHERE f.track_id = t.id)"),
+        Energy => Kind::Measured("(SELECT f.energy * 100 FROM track_features f WHERE f.track_id = t.id)"),
+        Key => Kind::Key,
+        Work => Kind::Text("t.work"),
+        Movement => Kind::Text("t.movement"),
+        Conductor => Kind::Text("t.conductor"),
     }
 }
 
@@ -221,6 +241,48 @@ fn compile_rule(r: &Rule, args: &mut Vec<SqlValue>, now: i64) -> Result<String> 
                     args.push(v.min(v2).into());
                     args.push(v.max(v2).into());
                     format!("{col} BETWEEN ? AND ?")
+                }
+                _ => return Err(bad()),
+            }
+        }
+        Kind::Measured(col) => {
+            let v = as_num(&r.value)?;
+            let cmp = match r.op {
+                RuleOp::Is => "= ?".to_string(),
+                RuleOp::IsNot => "<> ?".to_string(),
+                RuleOp::GreaterThan => "> ?".to_string(),
+                RuleOp::LessThan => "< ?".to_string(),
+                RuleOp::Between => {
+                    let v2 = as_num(r.value2.as_ref().ok_or_else(|| Error::Other("between needs value2".into()))?)?;
+                    args.push(v.min(v2).into());
+                    args.push(v.max(v2).into());
+                    return Ok(format!("{col} BETWEEN ? AND ?"));
+                }
+                _ => return Err(bad()),
+            };
+            args.push(v.into());
+            // NULL (not analysed) compares as NULL, which is never true.
+            format!("{col} {cmp}")
+        }
+        Kind::Key => {
+            const COL: &str = "(SELECT f.musical_key FROM track_features f WHERE f.track_id = t.id)";
+            let key = crate::sonic::parse_key(&as_text(&r.value))
+                .ok_or_else(|| Error::Other(format!("not a key: {}", as_text(&r.value))))?;
+            match r.op {
+                RuleOp::Is => {
+                    args.push((key as i64).into());
+                    format!("{COL} = ?")
+                }
+                RuleOp::IsNot => {
+                    args.push((key as i64).into());
+                    format!("{COL} <> ?")
+                }
+                RuleOp::CompatibleWith => {
+                    let keys = crate::sonic::compatible_keys(key);
+                    for k in keys {
+                        args.push((k as i64).into());
+                    }
+                    format!("{COL} IN (?, ?, ?, ?)")
                 }
                 _ => return Err(bad()),
             }

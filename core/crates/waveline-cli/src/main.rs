@@ -126,6 +126,8 @@ enum Cmd {
         #[arg(long)]
         write: bool,
     },
+    /// Analyse how files sound: tempo, key (with Camelot code), energy, brightness.
+    Analyze { files: Vec<PathBuf> },
     /// Check files: spectrum (lossless files converted from MP3/AAC) and a full decode (damage).
     Check { files: Vec<PathBuf> },
     /// List output devices.
@@ -399,6 +401,31 @@ fn main() -> Result<()> {
                         .set(TagField::ReplayGainAlbumGain, format!("{:+.2} dB", i.album_gain_db.unwrap_or(0.0)))
                         .set(TagField::ReplayGainAlbumPeak, format!("{:.6}", i.album_peak.unwrap_or(0.0)));
                     library::tags::write(f, &edit)?;
+                }
+            }
+        }
+        Cmd::Analyze { files } => {
+            use waveline_core::sonic;
+            for f in &files {
+                match sonic::analyze(f) {
+                    Ok(a) => println!(
+                        "{}\n  {} · {} / {} (confidence {:.2}) · energy {:.0}% · \
+                         brightness {:.0} Hz · dynamics {:.1} dB · {:.1} onsets/s",
+                        f.display(),
+                        if a.bpm > 0.0 {
+                            format!("{:.1} BPM (confidence {:.1})", a.bpm, a.bpm_confidence)
+                        } else {
+                            "no steady beat".into()
+                        },
+                        sonic::key_name(a.key),
+                        sonic::camelot(a.key),
+                        a.key_confidence,
+                        a.energy * 100.0,
+                        a.brightness_hz,
+                        a.dynamics_db,
+                        a.onset_rate
+                    ),
+                    Err(e) => println!("{}\n  ERROR {e}", f.display()),
                 }
             }
         }
