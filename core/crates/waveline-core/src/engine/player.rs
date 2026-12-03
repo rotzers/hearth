@@ -125,6 +125,7 @@ struct Marker {
     frame: u64,
     queue_index: Option<usize>,
     track_id: Option<i64>,
+    speed: f64,
     /// Bumped when the queue is replaced or the playing entry removed, so a new track at the
     /// same queue position still counts as a change.
     generation: u64,
@@ -155,7 +156,7 @@ impl Shared {
         let played = self.out.played_frames.load(Ordering::Acquire);
         let rate = inner.output.map(|f| f.sample_rate).unwrap_or(44_100) as f64;
         let m = *inner.markers.iter().rev().find(|m| m.frame <= played)?;
-        let mut pos = m.offset_secs + (played - m.frame) as f64 / rate;
+        let mut pos = m.offset_secs + (played - m.frame) as f64 / rate * m.speed;
         if let Some(d) = m.duration_secs {
             pos = pos.min(d);
         }
@@ -164,16 +165,8 @@ impl Shared {
 
     /// What is audible right now, from the playback clock and the track markers.
     fn audible(&self, inner: &SharedInner) -> (Option<usize>, f64, Option<f64>) {
-        let played = self.out.played_frames.load(Ordering::Acquire);
-        let rate = inner.output.map(|f| f.sample_rate).unwrap_or(44_100) as f64;
-        match inner.markers.iter().rev().find(|m| m.frame <= played) {
-            Some(m) => {
-                let mut pos = m.offset_secs + (played - m.frame) as f64 / rate;
-                if let Some(d) = m.duration_secs {
-                    pos = pos.min(d);
-                }
-                (m.queue_index, pos, m.duration_secs)
-            }
+        match self.audible_marker(inner) {
+            Some((m, pos)) => (m.queue_index, pos, m.duration_secs),
             None => (None, 0.0, None),
         }
     }
@@ -463,13 +456,14 @@ impl Worker {
     fn drain_render_events(&mut self) {
         for ev in self.renderer.take_events() {
             match ev {
-                RenderEvent::TrackStarted { queue_index, at_frame, offset_secs, duration_secs } => {
+                RenderEvent::TrackStarted { queue_index, at_frame, offset_secs, duration_secs, speed } => {
                     let mut inner = self.shared.inner.lock();
                     let track_id = self.renderer.queue().get(queue_index).and_then(|q| q.track_id);
                     inner.markers.push_back(Marker {
                         frame: at_frame,
                         queue_index: Some(queue_index),
                         track_id,
+                        speed,
                         generation: self.generation,
                         offset_secs,
                         duration_secs,
@@ -483,6 +477,7 @@ impl Worker {
                         frame: at_frame,
                         queue_index: None,
                         track_id: None,
+                        speed: 1.0,
                         generation: self.generation,
                         offset_secs: 0.0,
                         duration_secs: None,
@@ -517,7 +512,7 @@ impl Worker {
             let previous = self.interrupted.take().or_else(|| {
                 self.last_marker.and_then(|old| {
                     let i = old.queue_index?;
-                    let mut p = old.offset_secs + m.frame.saturating_sub(old.frame) as f64 / rate;
+                    let mut p = old.offset_secs + m.frame.saturating_sub(old.frame) as f64 / rate * old.speed;
                     if let Some(d) = old.duration_secs {
                         p = p.min(d);
                     }

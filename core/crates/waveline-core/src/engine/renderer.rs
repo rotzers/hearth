@@ -10,6 +10,7 @@ use crate::dsp::equal_power;
 use crate::dsp::gain::track_gain;
 use crate::dsp::limiter::Limiter;
 use crate::dsp::resample::StreamResampler;
+use crate::dsp::stretch::Stretcher;
 use crate::error::Result;
 
 const DECODE_CHUNK: usize = 4096;
@@ -20,7 +21,14 @@ const DECODE_CHUNK: usize = 4096;
 pub enum RenderEvent {
     /// A track became audible at `at_frame`, starting at `offset_secs` into it (non-zero after
     /// a seek).
-    TrackStarted { queue_index: usize, at_frame: u64, offset_secs: f64, duration_secs: Option<f64> },
+    TrackStarted {
+        queue_index: usize,
+        at_frame: u64,
+        offset_secs: f64,
+        duration_secs: Option<f64>,
+        /// Playback speed from this point (track seconds per output second).
+        speed: f64,
+    },
     /// A track could not be opened or decoded; it was skipped.
     TrackFailed { queue_index: usize, error: String },
     /// Nothing left to play.
@@ -155,6 +163,19 @@ pub struct Renderer {
     frames_out: u64,
     /// Frames already written in the render call in progress (event timestamps need it).
     in_render: u64,
+    /// Frames produced by the tracks, before speed/pitch processing.
+    src_frames: u64,
+    /// (source frame, output frame, speed) at the last stretch (re)start: maps event times from
+    /// the source timeline to the output timeline.
+    anchor: (u64, u64, f64),
+    /// One continuous time-stretcher on the whole stream, so track joins stay seamless.
+    stretch: Option<Stretcher>,
+    st_fifo: VecDeque<f32>,
+    st_in: Vec<f32>,
+    st_tmp: Vec<f32>,
+    st_drained: bool,
+    /// (output frame, track offset secs, speed) of recent track starts, for position_secs().
+    pos_marks: VecDeque<(u64, f64, f64)>,
     events: Vec<RenderEvent>,
     halted: bool,
     ended: bool,
@@ -169,7 +190,7 @@ impl Renderer {
         let ch = fmt.channels as usize;
         let mut limiter = Limiter::new(fmt.sample_rate, ch, -1.0);
         limiter.set_enabled(settings.limiter);
-        Self {
+        let mut r = Self {
             eq: Equalizer::new(settings.eq.clone(), fmt.sample_rate, ch),
             limiter,
             volume_now: settings.volume,
@@ -182,6 +203,14 @@ impl Renderer {
             outgoing: None,
             frames_out: 0,
             in_render: 0,
+            src_frames: 0,
+            anchor: (0, 0, 1.0),
+            stretch: None,
+            st_fifo: VecDeque::new(),
+            st_in: Vec::new(),
+            st_tmp: Vec::new(),
+            st_drained: false,
+            pos_marks: VecDeque::new(),
             events: Vec::new(),
             halted: false,
             ended: true,
@@ -189,7 +218,9 @@ impl Renderer {
             mix_a: Vec::new(),
             mix_b: Vec::new(),
             rng: 0x9E37_79B9_7F4A_7C15,
-        }
+        };
+        r.rebuild_stretch();
+        r
     }
 
     // ----- queue ---------------------------------------------------------------------------
@@ -413,8 +444,25 @@ impl Renderer {
         })
     }
 
+    /// Position in the playing track at the renderer's output (before the device buffer).
     pub fn position_secs(&self) -> f64 {
-        self.current.as_ref().map(|v| v.position_secs()).unwrap_or(0.0)
+        let rate = self.fmt.sample_rate as f64;
+        match self.pos_marks.iter().rev().find(|m| m.0 <= self.frames_out) {
+            Some(&(at, offset, speed)) => offset + (self.frames_out - at) as f64 / rate * speed,
+            None => self.current.as_ref().map(|v| v.position_secs()).unwrap_or(0.0),
+        }
+    }
+
+    fn push_started(&mut self, queue_index: usize, at_frame: u64, offset_secs: f64, duration_secs: Option<f64>, speed: f64) {
+        self.events.push(RenderEvent::TrackStarted { queue_index, at_frame, offset_secs, duration_secs, speed });
+        // A new start at or before an older mark replaces it (seek, skip).
+        while matches!(self.pos_marks.back(), Some(m) if m.0 >= at_frame) {
+            self.pos_marks.pop_back();
+        }
+        self.pos_marks.push_back((at_frame, offset_secs, speed));
+        while self.pos_marks.len() > 4 {
+            self.pos_marks.pop_front();
+        }
     }
 
     pub fn duration_secs(&self) -> Option<f64> {
@@ -465,6 +513,7 @@ impl Renderer {
     pub fn next(&mut self) {
         self.outgoing = None;
         self.current = None;
+        self.reset_dsp_state();
         match self.next_cursor(true) {
             Some(c) => {
                 self.cursor = c;
@@ -475,7 +524,6 @@ impl Renderer {
                 self.events.push(RenderEvent::QueueEnded { at_frame: self.frames_out });
             }
         }
-        self.reset_dsp_state();
     }
 
     /// Restart the track if more than 3 s in, else go to the previous one.
@@ -510,15 +558,15 @@ impl Renderer {
     /// Seek within the playing track.
     pub fn seek(&mut self, secs: f64) -> Result<f64> {
         self.outgoing = None;
+        self.reset_dsp_state();
         if self.current.is_none() && !self.ended {
             self.start_current()?;
         }
-        let at = self.frames_out;
+        let (at, speed) = (self.frames_out, self.speed());
         let Some(v) = self.current.as_mut() else { return Ok(0.0) };
         let pos = v.seek(secs)?;
         let (queue_index, duration_secs) = (v.queue_index, v.duration_secs());
-        self.events.push(RenderEvent::TrackStarted { queue_index, at_frame: at, offset_secs: pos, duration_secs });
-        self.reset_dsp_state();
+        self.push_started(queue_index, at, pos, duration_secs, speed);
         Ok(pos)
     }
 
@@ -529,8 +577,18 @@ impl Renderer {
             || (settings.shuffle && settings.shuffle_mode != self.settings.shuffle_mode);
         self.limiter.set_enabled(settings.limiter);
         let rg_changed = settings.replay_gain != self.settings.replay_gain;
+        let stretch_changed =
+            settings.speed != self.settings.speed || settings.pitch_semitones != self.settings.pitch_semitones;
         self.settings = settings;
-        self.refresh_eq();
+        if stretch_changed {
+            // Audio already stretched but not yet output is dropped (a few ms); the track
+            // continues from where the source is.
+            self.rebuild_stretch();
+            let (at, speed) = (self.frames_out, self.speed());
+            if let Some((qi, pos, dur)) = self.current.as_ref().map(|v| (v.queue_index, v.position_secs(), v.duration_secs())) {
+                self.push_started(qi, at, pos, dur, speed);
+            }
+        }
         if shuffle_changed {
             let cur = self.current_queue_index();
             self.rebuild_order(cur);
@@ -610,6 +668,7 @@ impl Renderer {
         self.eq.set_format(fmt.sample_rate, fmt.channels as usize);
         self.limiter = Limiter::new(fmt.sample_rate, fmt.channels as usize, -1.0);
         self.limiter.set_enabled(self.settings.limiter);
+        self.rebuild_stretch();
         self.outgoing = None;
         self.current = None;
         if let Some((_, pos)) = resume {
@@ -622,6 +681,37 @@ impl Renderer {
     fn reset_dsp_state(&mut self) {
         self.eq.reset();
         self.limiter.reset();
+        self.reset_stretch_stream();
+    }
+
+    /// Current playback speed (1.0 when no stretching is active).
+    pub fn speed(&self) -> f64 {
+        self.stretch.as_ref().map(|s| s.speed()).unwrap_or(1.0)
+    }
+
+    /// Output frame at which source frame `src_frames + offset` will be heard.
+    fn event_frame(&self, offset: u64) -> u64 {
+        map_frame(self.anchor, self.src_frames + offset)
+    }
+
+    /// Drop stretched audio not yet output and restart the stretcher (seek, skip, new queue).
+    fn reset_stretch_stream(&mut self) {
+        self.st_fifo.clear();
+        self.st_drained = false;
+        if let Some(st) = self.stretch.as_mut() {
+            st.reset();
+        }
+        self.anchor = (self.src_frames, self.frames_out, self.speed());
+    }
+
+    fn rebuild_stretch(&mut self) {
+        self.stretch = Stretcher::new(
+            self.fmt.channels as usize,
+            self.fmt.sample_rate,
+            self.settings.speed as f64,
+            self.settings.pitch_semitones as f64,
+        );
+        self.reset_stretch_stream();
     }
 
     fn gain_for(queue: &[QueueItem], order: &[usize], cursor: usize, settings: &EngineSettings, idx: usize) -> f32 {
@@ -656,12 +746,8 @@ impl Renderer {
                             Err(e) => log::warn!("bookmark seek failed: {e}"),
                         }
                     }
-                    self.events.push(RenderEvent::TrackStarted {
-                        queue_index: idx,
-                        at_frame: self.frames_out + self.in_render,
-                        offset_secs,
-                        duration_secs,
-                    });
+                    let (at_frame, speed) = (self.event_frame(self.in_render), self.speed());
+                    self.push_started(idx, at_frame, offset_secs, duration_secs, speed);
                     self.current = Some(v);
                     self.refresh_eq();
                     return Ok(true);
@@ -677,7 +763,7 @@ impl Renderer {
             }
         }
         if self.ended {
-            self.events.push(RenderEvent::QueueEnded { at_frame: self.frames_out + self.in_render });
+            self.events.push(RenderEvent::QueueEnded { at_frame: self.event_frame(self.in_render) });
         }
         Ok(false)
     }
@@ -760,6 +846,44 @@ impl Renderer {
     pub fn render(&mut self, out: &mut [f32]) -> Result<usize> {
         let ch = self.fmt.channels as usize;
         let want = out.len() / ch;
+        let filled = if self.stretch.is_none() {
+            self.render_source(out)?
+        } else {
+            if self.st_drained && self.st_fifo.is_empty() {
+                // The stream ended earlier (queue end, sleep timer); playback is resuming.
+                self.reset_stretch_stream();
+            }
+            const BLOCK: usize = 1024;
+            let mut src = std::mem::take(&mut self.st_in);
+            src.resize(BLOCK * ch, 0.0);
+            while self.st_fifo.len() / ch < want && !self.st_drained {
+                let n = self.render_source(&mut src)?;
+                let st = self.stretch.as_mut().expect("stretcher");
+                self.st_tmp.clear();
+                st.process(&src[..n * ch], &mut self.st_tmp);
+                if n < BLOCK {
+                    st.finish(&mut self.st_tmp);
+                    self.st_drained = true;
+                }
+                self.st_fifo.extend(self.st_tmp.iter().copied());
+            }
+            self.st_in = src;
+            let n = (self.st_fifo.len() / ch).min(want);
+            for (d, s) in out[..n * ch].iter_mut().zip(self.st_fifo.drain(..n * ch)) {
+                *d = s;
+            }
+            n
+        };
+        self.post_process(&mut out[..filled * ch]);
+        self.frames_out += filled as u64;
+        Ok(filled)
+    }
+
+    /// Produce frames from the tracks (queue, gapless joins, crossfade, ReplayGain), before
+    /// speed/pitch and the output DSP chain.
+    fn render_source(&mut self, out: &mut [f32]) -> Result<usize> {
+        let ch = self.fmt.channels as usize;
+        let want = out.len() / ch;
         let mut filled = 0;
 
         while filled < want && !self.halted {
@@ -802,6 +926,7 @@ impl Renderer {
             }
 
             let reserve = self.crossfade_frames();
+            let (anchor, src_base) = (self.anchor, self.src_frames);
             let cur = self.current.as_mut().expect("current voice");
             if let Err(e) = cur.fill_to(reserve + (want - filled) + 1) {
                 self.events.push(RenderEvent::TrackFailed { queue_index: cur.queue_index, error: e.to_string() });
@@ -812,7 +937,7 @@ impl Renderer {
             let available = cur.buffered().saturating_sub(reserve);
             let n = cur.pop(&mut out[filled * ch..], (want - filled).min(available));
             filled += n;
-            let at = self.frames_out + filled as u64;
+            let at = map_frame(anchor, src_base + filled as u64);
 
             if cur.done && reserve > 0 && cur.buffered() > 0 && cur.buffered() <= reserve {
                 // Track decoded to the end: its remaining tail fades out under the next track.
@@ -838,8 +963,7 @@ impl Renderer {
         }
 
         self.in_render = 0;
-        self.post_process(&mut out[..filled * ch]);
-        self.frames_out += filled as u64;
+        self.src_frames += filled as u64;
         Ok(filled)
     }
 
@@ -930,4 +1054,9 @@ fn spread_artists(queue: &[QueueItem], order: &mut [usize]) {
             order.swap(i, k);
         }
     }
+}
+
+/// Source-timeline frame to output-timeline frame, given the stretch anchor.
+fn map_frame((pre0, post0, speed): (u64, u64, f64), pre: u64) -> u64 {
+    post0 + (pre.saturating_sub(pre0) as f64 / speed).round() as u64
 }

@@ -146,6 +146,16 @@ pub struct EngineSettings {
     /// and default EQ. Set by the app when the device changes; not a user setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_eq: Option<EqSettings>,
+    /// Playback speed, 0.5–2.0. Pitch is preserved.
+    #[serde(default = "one")]
+    pub speed: f32,
+    /// Pitch shift in semitones, −12…+12 (−0.3177 retunes A440 to A432).
+    #[serde(default)]
+    pub pitch_semitones: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 impl Default for EngineSettings {
@@ -165,6 +175,8 @@ impl Default for EngineSettings {
             shuffle: false,
             shuffle_mode: ShuffleMode::Smart,
             device_eq: None,
+            speed: 1.0,
+            pitch_semitones: 0.0,
         }
     }
 }

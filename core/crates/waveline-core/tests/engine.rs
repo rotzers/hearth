@@ -458,3 +458,82 @@ fn start_offset_and_per_track_eq() {
     let level = rms(&render_all(&mut r)[8_000..80_000]);
     assert!((level / q2 - 1.0).abs() < 0.05, "device EQ should win: {level} vs {q2}");
 }
+
+#[test]
+fn speed_keeps_tracks_gapless_and_positions_right() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let (a, b) = split_pair("flac", &["-c:a", "flac"]);
+    let mut s = transparent();
+    s.speed = 1.25;
+    let mut r = Renderer::new(CD, s);
+    r.set_queue(vec![item(a), item(b)], 0);
+    let out = render_all(&mut r);
+    let frames = out.len() / 2;
+    let expected = (TOTAL as f64 / 1.25) as i64;
+    assert!((frames as i64 - expected).abs() <= 4, "{frames} vs {expected}");
+    // No dip in level around the join (a gap would show as near-silence).
+    let join = (SPLIT as f64 / 1.25) as usize * 2;
+    let overall = rms(&out[4_000..out.len() - 4_000]);
+    let profile: Vec<String> =
+        (join - 8_820..join + 8_820).step_by(882).map(|w| format!("{:.2}", rms(&out[w..w + 882]) / overall)).collect();
+    println!("level around join: {}", profile.join(" "));
+    for w in (join - 8_820..join + 8_820).step_by(882) {
+        assert!(rms(&out[w..w + 882]) > overall * 0.6, "dip near the join at sample {w}");
+    }
+    let events = r.take_events();
+    let starts: Vec<(u64, f64)> = events
+        .iter()
+        .filter_map(|e| match e {
+            RenderEvent::TrackStarted { at_frame, speed, .. } => Some((*at_frame, *speed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 2);
+    assert!(starts.iter().all(|(_, sp)| (*sp - 1.25).abs() < 1e-9));
+    assert!((starts[1].0 as i64 - (SPLIT as f64 / 1.25) as i64).abs() <= 2, "second track at {}", starts[1].0);
+}
+
+#[test]
+fn speed_change_mid_track() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let path = full("flac", &["-c:a", "flac"]);
+    let mut r = Renderer::new(CD, transparent());
+    r.set_queue(vec![item(path)], 0);
+    let mut buf = vec![0f32; 44_100]; // 0.5 s
+    r.render(&mut buf).unwrap();
+    r.take_events();
+    let mut s = r.settings().clone();
+    s.speed = 2.0;
+    s.pitch_semitones = 3.0;
+    r.set_settings(s);
+    let ev = r.take_events();
+    assert!(
+        matches!(ev[0], RenderEvent::TrackStarted { offset_secs, speed, .. } if (offset_secs - 0.5).abs() < 1e-6 && speed == 2.0),
+        "{ev:?}"
+    );
+    r.render(&mut buf).unwrap(); // another 0.5 s of output = 1 s of track
+    assert!((r.position_secs() - 1.5).abs() < 0.01, "position {}", r.position_secs());
+}
+
+#[test]
+fn player_clock_follows_speed() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let path = full("flac", &["-c:a", "flac"]);
+    let mut s = transparent();
+    s.speed = 2.0;
+    let player =
+        Player::new(PlayerConfig { backend: Backend::Null { format: CD, realtime: true }, buffer_ms: 200, settings: s })
+            .unwrap();
+    player.set_queue(vec![item(path)], 0, true);
+    std::thread::sleep(Duration::from_millis(100));
+    let p0 = player.status().position_secs;
+    std::thread::sleep(Duration::from_millis(500));
+    let p1 = player.status().position_secs;
+    assert!(((p1 - p0) - 1.0).abs() < 0.15, "advanced {} s in 0.5 s at 2x", p1 - p0);
+}

@@ -30,6 +30,7 @@ walkdir = "2"
 hound = "3.5"
 clap = { version = "4", features = ["derive"] }
 tempfile = "3"
+signalsmith-stretch = "0.1"
 
 [profile.release]
 lto = "thin"

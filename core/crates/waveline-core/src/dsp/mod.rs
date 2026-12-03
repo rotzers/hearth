@@ -8,6 +8,7 @@ pub mod limiter;
 pub mod loudness;
 pub mod presets;
 pub mod resample;
+pub mod stretch;
 
 /// Convert decibels to a linear gain factor.
 #[inline]
