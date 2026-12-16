@@ -67,6 +67,15 @@ impl Drop for RemoteHandle {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+        // tiny_http closes its listening socket on a background thread shortly after the server
+        // is dropped. Wait for that, so turning the remote off and on again can reuse the port.
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], self.info.port));
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while std::time::Instant::now() < deadline
+            && std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(50)).is_ok()
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 

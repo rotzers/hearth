@@ -462,7 +462,7 @@ impl Library {
 
     /// Paths already in the library under `root`, with size and mtime.
     pub fn known_files(&self, root: &Path) -> Result<HashMap<PathBuf, KnownFile>> {
-        let prefix = format!("{}%", like_escape(&root.to_string_lossy()));
+        let prefix = format!("{}%", like_escape(&path_text(root)));
         let mut stmt = self.conn.prepare("SELECT id, path, size, mtime FROM tracks WHERE path LIKE ?1 ESCAPE '\\'")?;
         let rows = stmt.query_map([prefix], |r| {
             Ok((
@@ -486,8 +486,8 @@ impl Library {
         mtime: i64,
         tags: &TrackTags,
     ) -> Result<i64> {
-        let path_s = path.to_string_lossy();
-        let folder = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let path_s = path_text(path);
+        let folder = path.parent().map(path_text).unwrap_or_default();
         tx.execute("INSERT OR IGNORE INTO folders(path) VALUES (?1)", [&folder])?;
         let folder_id: i64 = tx.query_row("SELECT id FROM folders WHERE path = ?1", [&folder], |r| r.get(0))?;
 
@@ -635,7 +635,7 @@ impl Library {
     pub fn track_by_path(&self, path: &Path) -> Result<Option<Track>> {
         Ok(self
             .conn
-            .query_row(&format!("{TRACK_SELECT} WHERE t.path = ?1"), [path.to_string_lossy()], row_to_track)
+            .query_row(&format!("{TRACK_SELECT} WHERE t.path = ?1"), [path_text(path)], row_to_track)
             .optional()?)
     }
 
@@ -759,7 +759,7 @@ impl Library {
 
     /// Sub-folders (with track counts) and tracks directly inside `dir`.
     pub fn browse_folder(&self, dir: &Path) -> Result<(Vec<FolderEntry>, Vec<Track>)> {
-        let dir_s = dir.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+        let dir_s = path_text(dir).trim_end_matches(['/', '\\']).to_string();
         let sep = if dir_s.contains('\\') && !dir_s.contains('/') { '\\' } else { '/' };
         let prefix = format!("{dir_s}{sep}");
         let mut stmt = self.conn.prepare(
@@ -1009,7 +1009,7 @@ impl Library {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [id])?;
         for (pos, path) in entries.iter().enumerate() {
-            let p = path.to_string_lossy();
+            let p = path_text(path);
             let track_id: Option<i64> =
                 tx.query_row("SELECT id FROM tracks WHERE path = ?1", [&p], |r| r.get(0)).optional()?;
             tx.execute(
@@ -1109,6 +1109,17 @@ impl Library {
         }
         tx.commit()?;
         Ok(())
+    }
+}
+
+/// A path as stored in the database. On Windows, `/` and `\` both separate folders, so they're
+/// unified to `\`: a path typed or read from a playlist with `/` then finds the scanned track.
+pub(crate) fn path_text(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if cfg!(windows) {
+        s.replace('/', "\\")
+    } else {
+        s.into_owned()
     }
 }
 

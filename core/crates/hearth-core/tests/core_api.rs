@@ -25,6 +25,16 @@ fn tone(path: &std::path::Path, title: &str, n: u32) {
     assert!(out.status.success());
 }
 
+/// Wait until playback has really reached `secs`. Fixed sleeps aren't enough: on a busy machine
+/// (CI's macOS runners) playback can start most of a second late.
+fn wait_for_position(core: &Core, secs: f64) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while core.status().position_secs < secs {
+        assert!(Instant::now() < deadline, "playback never reached {secs} s");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn core_scan_play_record_and_resume() {
     if !have_ffmpeg() {
@@ -122,7 +132,7 @@ fn bookmarks_and_eq_profiles() {
     assert_eq!(core.status().settings.device_eq.map(|e| e.name), Some("Treble boost".into()));
 
     core.play_tracks(&[id], 0).unwrap();
-    std::thread::sleep(Duration::from_millis(1_300));
+    wait_for_position(&core, 1.3);
     assert_eq!(core.player().queue()[0].eq.as_ref().map(|e| e.name.as_str()), Some("Bass reducer"));
     core.player().stop();
     std::thread::sleep(Duration::from_millis(400));
@@ -161,7 +171,8 @@ fn replacing_the_queue_credits_the_right_track() {
     let b = core.with_library(|l| l.track_by_path(&music.join("b.flac"))).unwrap().unwrap().id;
 
     core.play_tracks(&[a], 0).unwrap();
-    std::thread::sleep(Duration::from_millis(1_100));
+    // A play counts after 1 s; the tone is 1.5 s long.
+    wait_for_position(&core, 1.1);
     // Start a different one-track queue: same queue position 0, different track.
     core.play_tracks(&[b], 0).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);

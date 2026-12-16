@@ -1062,7 +1062,6 @@ dependencies = [
 name = "hearth-core"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "cpal",
  "crossbeam-channel",
  "ebur128",

@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+repository.workspace = true
 
 [features]
 default = ["output-cpal", "opus", "time-stretch", "online-lyrics", "media-controls", "remote"]
@@ -22,7 +23,6 @@ output-cpal = ["dep:cpal"]
 opus = ["dep:symphonia-adapter-libopus"]
 
 [dependencies]
-anyhow.workspace = true
 thiserror.workspace = true
 log.workspace = true
 crossbeam-channel.workspace = true
@@ -38,7 +38,6 @@ ebur128.workspace = true
 lofty.workspace = true
 rusqlite.workspace = true
 walkdir.workspace = true
-hound.workspace = true
 rustfft.workspace = true
 ureq = { workspace = true, optional = true }
 signalsmith-stretch = { workspace = true, optional = true }
@@ -52,5 +51,6 @@ souvlaki = { workspace = true, optional = true }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dev-dependencies]
+hound.workspace = true
 ureq = { workspace = true }
 tempfile.workspace = true
