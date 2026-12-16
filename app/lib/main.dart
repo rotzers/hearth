@@ -36,7 +36,7 @@ Future<void> main() async {
     await AudioService.init(
       builder: () => HearthAudioHandler(controller),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'dev.hearth.playback',
+        androidNotificationChannelId: 'io.github.rotzers.playback',
         androidNotificationChannelName: 'Playback',
         androidNotificationOngoing: true,
         androidStopForegroundOnPause: true,

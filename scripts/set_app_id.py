@@ -3,7 +3,7 @@
 
     python3 scripts/set_app_id.py com.yourname
 
-turns the placeholder organisation `dev.hearth` into `com.yourname`, so the app becomes
+turns the current organisation (originally the placeholder `dev.hearth`) into `com.yourname`, so the app becomes
 `com.yourname.hearth` (Android application id, iOS/macOS bundle id), with the iOS App Group
 `group.com.yourname.hearth`. Use a reverse domain you control (or your GitHub name:
 `io.github.yourname`). Once an app is published under an id, it can never change, so do this
@@ -18,7 +18,15 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OLD = "dev.hearth"
+
+
+def current_org() -> str:
+    """The organisation part of the id in use now (from platform_setup.py's PACKAGE)."""
+    text = (ROOT / "scripts/platform_setup.py").read_text()
+    m = re.search(r'^PACKAGE = "([a-z0-9_.]+)\.hearth"$', text, re.M)
+    if not m:
+        raise SystemExit("error: couldn't find PACKAGE in scripts/platform_setup.py")
+    return m.group(1)
 
 FILES = [
     "scripts/bootstrap_app.sh",
@@ -42,7 +50,8 @@ def main() -> int:
     if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", new):
         print(f"error: {new!r} isn't a valid reverse-domain name like com.yourname or io.github.yourname")
         return 2
-    if new == OLD:
+    old = current_org()
+    if new == old:
         print("Nothing to do.")
         return 0
     generated = [d for d in ("android", "ios", "macos", "linux", "windows") if (ROOT / "app" / d).exists()]
@@ -53,7 +62,7 @@ def main() -> int:
             print(f"  missing: {rel}")
             continue
         text = path.read_text()
-        updated = text.replace(OLD, new)
+        updated = text.replace(old, new)
         if updated != text:
             path.write_text(updated)
             changed += 1

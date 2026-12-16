@@ -19,21 +19,18 @@ Legend: 🔴 required · 🟡 strongly recommended · ⚪ optional
    - App store titles must be unique on Apple's store, so list it as **"Hearth Music"** (or
      "Hearth: Music Player"). The name on the home screen can still be just "Hearth".
    - Pick a GitHub repository name and, if you want one, a domain (`hearthmusic.app`, say).
-2. Choose an app ID you control: a reverse domain (`com.yourdomain`) or `io.github.yourname`.
-   **An app ID can never change after the first store release.**
-3. Run, before anything else:
-   ```sh
-   python3 scripts/set_app_id.py io.github.yourname
-   ```
-   This updates all nine places the ID appears (Android package, iOS App Group, widget names,
-   notification channel, setup scripts, docs).
+2. ✅ The app ID is **`io.github.rotzers.hearth`** (Android application id, iOS/macOS bundle id;
+   iOS App Group `group.io.github.rotzers.hearth`). It's already set in the code.
+   **An app ID can never change after the first store release.** To change it before then:
+   `python3 scripts/set_app_id.py com.something`.
 
 ### A2. 🔴 Put the code on GitHub
 
-1. Create an empty repository (public, as required by F-Droid).
+1. Create an empty **public** repository named `hearth` at https://github.com/new (no README,
+   licence or .gitignore: the project has them). Public is required by F-Droid.
 2. Push the existing history:
    ```sh
-   git remote add origin git@github.com:yourname/hearth.git
+   git remote add origin https://github.com/rotzers/hearth.git
    git push -u origin main
    ```
 3. Open the **Actions** tab. CI runs:

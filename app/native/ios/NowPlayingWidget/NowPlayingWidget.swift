@@ -8,7 +8,7 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-let hearthAppGroup = "group.dev.hearth.hearth"
+let hearthAppGroup = "group.io.github.rotzers.hearth"
 
 struct NowPlayingEntry: TimelineEntry {
     let date: Date

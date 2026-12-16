@@ -24,7 +24,7 @@ fi
 cd "$APP"
 
 echo "== Platform folders"
-flutter create --org dev.hearth --project-name hearth \
+flutter create --org io.github.rotzers --project-name hearth \
   --platforms android,ios,linux,macos,windows . >/dev/null
 # The template's sample test references a counter app that doesn't exist here.
 rm -f test/widget_test.dart
@@ -34,7 +34,7 @@ if [ ! -d rust_builder ]; then
   TMP="$(mktemp -d)"
   (
     cd "$TMP"
-    flutter create --org dev.hearth --project-name hearth hearth >/dev/null
+    flutter create --org io.github.rotzers --project-name hearth hearth >/dev/null
     cd hearth
     flutter_rust_bridge_codegen integrate >/dev/null
   )

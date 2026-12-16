@@ -1,4 +1,4 @@
-package dev.hearth.hearth
+package io.github.rotzers.hearth
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager

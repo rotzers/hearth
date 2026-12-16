@@ -1,4 +1,4 @@
-package dev.hearth.hearth
+package io.github.rotzers.hearth
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -29,7 +29,7 @@ import kotlin.math.abs
  * close. "Locked" lets touches pass through to the app underneath.
  */
 object FloatingLyrics : MethodChannel.MethodCallHandler {
-    private const val CHANNEL = "dev.hearth/floating_lyrics"
+    private const val CHANNEL = "io.github.rotzers/floating_lyrics"
     private const val PREFS = "floating_lyrics"
 
     // Android 12+ only lets touches pass through an overlay that is at most 80 % opaque.

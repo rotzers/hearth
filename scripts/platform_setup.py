@@ -17,7 +17,7 @@ import sys
 
 APP = pathlib.Path(__file__).resolve().parent.parent / "app"
 NATIVE = APP / "native"
-PACKAGE = "dev.hearth.hearth"
+PACKAGE = "io.github.rotzers.hearth"
 
 
 def patch(path: pathlib.Path, fn) -> None:

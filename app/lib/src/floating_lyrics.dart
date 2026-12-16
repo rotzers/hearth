@@ -26,7 +26,7 @@ import 'controller.dart';
 class FloatingLyricsService extends ChangeNotifier {
   FloatingLyricsService(this._c);
 
-  static const _channel = MethodChannel('dev.hearth/floating_lyrics');
+  static const _channel = MethodChannel('io.github.rotzers/floating_lyrics');
   static bool get supported => !kIsWeb && Platform.isAndroid;
 
   final PlayerController _c;

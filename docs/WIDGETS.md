@@ -33,7 +33,7 @@
    The intent has to exist in the app for iOS to run it there.
 5. Set the extension's deployment target to **iOS 17.0**.
 6. For both the **Runner** and **NowPlayingWidget** targets, go to **Signing & Capabilities →
-   + Capability → App Groups** and add `group.dev.hearth.hearth`. If you change the bundle
+   + Capability → App Groups** and add `group.io.github.rotzers.hearth`. If you change the bundle
    ID, change the group ID too. It must also match `WidgetPublisher.appGroup` in Dart.
 7. Build and run. Long-press the home screen → **+** → Hearth.
 
