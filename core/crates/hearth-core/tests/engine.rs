@@ -2,15 +2,15 @@
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::*;
 use hearth_core::decode::{decode_all, AudioFormat};
 use hearth_core::dsp::gain::ReplayGainInfo;
 use hearth_core::engine::player::PlaybackState;
 use hearth_core::engine::{
-    Backend, EngineSettings, EnqueuePosition, Player, PlayerConfig, PlayerEvent, QueueItem, RenderEvent, Renderer,
-    RepeatMode, ShuffleMode, SleepTimer,
+    Backend, EngineSettings, EnqueuePosition, Player, PlayerConfig, PlayerEvent, PlayerStatus, QueueItem, RenderEvent,
+    Renderer, RepeatMode, ShuffleMode, SleepTimer,
 };
 
 const CD: AudioFormat = AudioFormat { sample_rate: 44_100, channels: 2 };
@@ -304,7 +304,7 @@ fn player_plays_queue_and_reports_tracks_in_order() {
     .unwrap();
     player.set_queue(vec![item(a), item(b)], 0, true);
     let mut changes = Vec::new();
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match player.wait_event(Duration::from_millis(100)) {
             Some(PlayerEvent::TrackChanged { queue_index, previous }) => {
@@ -317,7 +317,7 @@ fn player_plays_queue_and_reports_tracks_in_order() {
             Some(PlayerEvent::QueueEnded) => break,
             _ => {}
         }
-        assert!(std::time::Instant::now() < deadline, "timed out; changes so far {changes:?}");
+        assert!(Instant::now() < deadline, "timed out; changes so far {changes:?}");
     }
     assert_eq!(changes, vec![Some(0), Some(1), None]);
     assert_eq!(player.status().state, PlaybackState::Stopped);
@@ -336,12 +336,14 @@ fn player_pause_seek_and_skip() {
         settings: transparent(),
     })
     .unwrap();
+    // Sleeps can run long on CI, so wait for each change, then check that playback isn't further
+    // on than the time that really passed.
+    let t = Instant::now();
     player.set_queue(vec![item(a), item(b)], 0, true);
-    std::thread::sleep(Duration::from_millis(400));
-    let s = player.status();
+    let s = wait_for_status(&player, |s| s.position_secs > 0.2);
     assert_eq!(s.state, PlaybackState::Playing);
     assert_eq!(s.queue_index, Some(0));
-    assert!(s.position_secs > 0.2 && s.position_secs < 0.7, "position {}", s.position_secs);
+    assert!(s.position_secs < t.elapsed().as_secs_f64() + 0.1, "position {}", s.position_secs);
 
     player.pause();
     std::thread::sleep(Duration::from_millis(200));
@@ -350,17 +352,16 @@ fn player_pause_seek_and_skip() {
     let p2 = player.status().position_secs;
     assert!((p2 - p1).abs() < 0.02, "position moved while paused: {p1} → {p2}");
 
+    let t = Instant::now();
     player.seek(2.0);
     player.play();
-    std::thread::sleep(Duration::from_millis(150));
-    let pos = player.status().position_secs;
-    assert!((2.0..2.4).contains(&pos), "after seek {pos}");
+    let pos = wait_for_status(&player, |s| s.position_secs > 2.0).position_secs;
+    assert!(pos < 2.0 + t.elapsed().as_secs_f64() + 0.1, "after seek {pos}");
 
+    let t = Instant::now();
     player.next();
-    std::thread::sleep(Duration::from_millis(150));
-    let s = player.status();
-    assert_eq!(s.queue_index, Some(1));
-    assert!(s.position_secs < 0.4);
+    let pos = wait_for_status(&player, |s| s.queue_index == Some(1)).position_secs;
+    assert!(pos < t.elapsed().as_secs_f64() + 0.1, "after next {pos}");
 }
 
 fn tagged(path: std::path::PathBuf, artist: &str, album: &str, n: u32) -> QueueItem {
@@ -526,7 +527,7 @@ fn player_clock_follows_speed() {
     if !have_ffmpeg() {
         return;
     }
-    let path = full("flac", &["-c:a", "flac"]);
+    let path = tone(440, 30.0, "flac");
     let mut s = transparent();
     s.speed = 2.0;
     let player = Player::new(PlayerConfig {
@@ -536,16 +537,32 @@ fn player_clock_follows_speed() {
     })
     .unwrap();
     player.set_queue(vec![item(path)], 0, true);
-    std::thread::sleep(Duration::from_millis(100));
-    let p0 = player.status().position_secs;
-    std::thread::sleep(Duration::from_millis(500));
+    let p0 = wait_for_status(&player, |s| s.position_secs > 0.1).position_secs;
+    let t = Instant::now();
+    std::thread::sleep(Duration::from_millis(1500));
     let p1 = player.status().position_secs;
-    assert!(((p1 - p0) - 1.0).abs() < 0.15, "advanced {} s in 0.5 s at 2x", p1 - p0);
+    // Measured, not assumed: the sleep can run long. The simulated output may be up to 0.1 s
+    // behind at either reading, which is 0.2 s of track.
+    let (advanced, real) = (p1 - p0, t.elapsed().as_secs_f64());
+    assert!((advanced - 2.0 * real).abs() < 0.3, "advanced {advanced} s in {real} s at 2x");
+}
+
+/// Poll until `ok`, and return the status that passed.
+fn wait_for_status(player: &Player, ok: impl Fn(&PlayerStatus) -> bool) -> PlayerStatus {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = player.status();
+        if ok(&s) {
+            return s;
+        }
+        assert!(Instant::now() < deadline, "timed out; last status: {s:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn wait_for(player: &Player, want: PlaybackState, within: Duration) -> bool {
-    let end = std::time::Instant::now() + within;
-    while std::time::Instant::now() < end {
+    let end = Instant::now() + within;
+    while Instant::now() < end {
         if player.status().state == want {
             return true;
         }
