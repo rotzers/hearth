@@ -13,7 +13,6 @@
 /app/macos/
 /app/windows/
 /app/rust_builder/
-/app/pubspec.lock
 /app/lib/src/rust/
 /app/rust/src/frb_generated.rs
 
