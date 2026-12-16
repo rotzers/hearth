@@ -17,7 +17,7 @@ import sys
 
 APP = pathlib.Path(__file__).resolve().parent.parent / "app"
 NATIVE = APP / "native"
-PACKAGE = "dev.waveline.waveline"
+PACKAGE = "dev.hearth.hearth"
 
 
 def patch(path: pathlib.Path, fn) -> None:
@@ -107,6 +107,7 @@ def android() -> None:
 
 import android.os.Bundle
 import com.ryanheise.audioservice.AudioServiceActivity
+import hearth.rust.RustInit
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : AudioServiceActivity() {{
@@ -122,8 +123,13 @@ class MainActivity : AudioServiceActivity() {{
 }}
 """
         )
-        (kotlin_dir / "RustInit.kt").write_text(
-            f"""package {PACKAGE}
+        # RustInit lives in a fixed package, not the app's: its JNI symbol in
+        # app/rust/src/android.rs (Java_hearth_rust_RustInit_init) then never depends on the app id.
+        rust_dir = res / "kotlin" / "hearth" / "rust"
+        rust_dir.mkdir(parents=True, exist_ok=True)
+        (kotlin_dir / "RustInit.kt").unlink(missing_ok=True)
+        (rust_dir / "RustInit.kt").write_text(
+            f"""package hearth.rust
 
 import android.content.Context
 
@@ -136,7 +142,7 @@ object RustInit {{
 
     fun load(context: Context) {{
         if (loaded) return
-        System.loadLibrary("rust_lib_waveline")
+        System.loadLibrary("rust_lib_hearth")
         init(context)
         loaded = true
     }}

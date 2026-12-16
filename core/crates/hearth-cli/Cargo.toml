@@ -1,0 +1,19 @@
+[package]
+name = "hearth-cli"
+description = "Command-line harness for the Hearth core: play, render, scan, search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "hearth"
+path = "src/main.rs"
+
+[dependencies]
+parking_lot.workspace = true
+hearth-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+hound.workspace = true

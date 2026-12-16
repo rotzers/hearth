@@ -3,9 +3,9 @@
 
     python3 scripts/set_app_id.py com.yourname
 
-turns the placeholder organisation `dev.waveline` into `com.yourname`, so the app becomes
-`com.yourname.waveline` (Android application id, iOS/macOS bundle id), with the iOS App Group
-`group.com.yourname.waveline`. Use a reverse domain you control (or your GitHub name:
+turns the placeholder organisation `dev.hearth` into `com.yourname`, so the app becomes
+`com.yourname.hearth` (Android application id, iOS/macOS bundle id), with the iOS App Group
+`group.com.yourname.hearth`. Use a reverse domain you control (or your GitHub name:
 `io.github.yourname`). Once an app is published under an id, it can never change, so do this
 first.
 
@@ -18,7 +18,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OLD = "dev.waveline"
+OLD = "dev.hearth"
 
 FILES = [
     "scripts/bootstrap_app.sh",
@@ -58,7 +58,7 @@ def main() -> int:
             path.write_text(updated)
             changed += 1
             print(f"  updated: {rel}")
-    print(f"\nApp id is now {new}.waveline ({changed} files changed).")
+    print(f"\nApp id is now {new}.hearth ({changed} files changed).")
     if generated:
         print("The platform folders were generated with the old id. Delete them and run "
               "scripts/bootstrap_app.sh again:\n  rm -rf " + " ".join(f"app/{d}" for d in generated))

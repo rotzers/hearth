@@ -30,8 +30,8 @@ class AppScope extends InheritedWidget {
   bool updateShouldNotify(AppScope oldWidget) => false;
 }
 
-class WavelineApp extends StatefulWidget {
-  const WavelineApp({super.key, required this.controller, required this.theme, required this.floating, required this.layout});
+class HearthApp extends StatefulWidget {
+  const HearthApp({super.key, required this.controller, required this.theme, required this.floating, required this.layout});
 
   final PlayerController controller;
   final ThemeController theme;
@@ -39,10 +39,10 @@ class WavelineApp extends StatefulWidget {
   final LayoutPrefs layout;
 
   @override
-  State<WavelineApp> createState() => _WavelineAppState();
+  State<HearthApp> createState() => _HearthAppState();
 }
 
-class _WavelineAppState extends State<WavelineApp> {
+class _HearthAppState extends State<HearthApp> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
 
   @override
@@ -73,7 +73,7 @@ class _WavelineAppState extends State<WavelineApp> {
         builder: (lightDynamic, darkDynamic) => ListenableBuilder(
           listenable: Listenable.merge([widget.theme, widget.layout]),
           builder: (context, _) => MaterialApp(
-            title: 'Waveline',
+            title: 'Hearth',
             debugShowCheckedModeBanner: false,
             scaffoldMessengerKey: _messengerKey,
             themeMode: widget.theme.themeMode,

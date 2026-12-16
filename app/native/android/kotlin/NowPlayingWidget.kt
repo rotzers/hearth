@@ -1,4 +1,4 @@
-package dev.waveline.waveline
+package dev.hearth.hearth
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager

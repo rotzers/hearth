@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../controller.dart';
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 import '../widgets/common.dart';
 
 /// A titled list of tracks: artist, genre, playlist or mix.

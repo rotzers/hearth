@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["crates/waveline-core", "crates/waveline-cli"]
+members = ["crates/hearth-core", "crates/hearth-cli"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MPL-2.0"
 rust-version = "1.85"
-repository = "https://github.com/OWNER/waveline"
+repository = "https://github.com/OWNER/hearth"
 
 [workspace.dependencies]
-waveline-core = { path = "crates/waveline-core", version = "0.1.0" }
+hearth-core = { path = "crates/hearth-core", version = "0.1.0" }
 anyhow = "1"
 thiserror = "2"
 log = "0.4"

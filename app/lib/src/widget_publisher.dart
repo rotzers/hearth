@@ -17,8 +17,8 @@ import 'controller.dart';
 class WidgetPublisher {
   WidgetPublisher(this._c);
 
-  static const appGroup = 'group.dev.waveline.waveline';
-  static const androidProvider = 'dev.waveline.waveline.NowPlayingWidget';
+  static const appGroup = 'group.dev.hearth.hearth';
+  static const androidProvider = 'dev.hearth.hearth.NowPlayingWidget';
   static const iosKind = 'NowPlayingWidget';
 
   static bool get supported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);

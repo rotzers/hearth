@@ -1,5 +1,7 @@
 //! Android start-up hook. Called from Kotlin (`RustInit.init(applicationContext)`) before Dart
-//! opens the engine, so cpal can reach AAudio through ndk-context.
+//! opens the engine, so cpal can reach AAudio through ndk-context. RustInit is in the fixed
+//! Kotlin package `hearth.rust` (written by scripts/platform_setup.py), so this symbol name
+//! doesn't change when the app id does.
 
 use std::ffi::c_void;
 
@@ -8,11 +10,7 @@ use jni_sys::{jclass, jobject, JNIEnv, JavaVM, JNI_OK};
 /// # Safety
 /// Called by the JVM with a valid `env` and an application `context`.
 #[no_mangle]
-pub unsafe extern "system" fn Java_dev_waveline_waveline_RustInit_init(
-    env: *mut JNIEnv,
-    _class: jclass,
-    context: jobject,
-) {
+pub unsafe extern "system" fn Java_hearth_rust_RustInit_init(env: *mut JNIEnv, _class: jclass, context: jobject) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let iface = &**env;

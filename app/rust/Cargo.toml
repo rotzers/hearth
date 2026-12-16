@@ -1,5 +1,5 @@
 [package]
-name = "rust_lib_waveline"
+name = "rust_lib_hearth"
 version = "0.1.0"
 edition = "2021"
 license = "MPL-2.0"
@@ -11,7 +11,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 [dependencies]
 # Must match the version of flutter_rust_bridge_codegen and the Dart package exactly.
 flutter_rust_bridge = "=2.13.0"
-waveline-core = { path = "../../core/crates/waveline-core" }
+hearth-core = { path = "../../core/crates/hearth-core" }
 anyhow = "1"
 log = "0.4"
 serde = "1"

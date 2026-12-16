@@ -11,14 +11,14 @@ import AppIntents
 import Darwin
 import WidgetKit
 
-private typealias WavelineCommand = @convention(c) (Int32) -> Int32
+private typealias HearthCommand = @convention(c) (Int32) -> Int32
 
-/// `waveline_widget_command` from the Rust library, or nil outside the app process.
-private func wavelineCommand() -> WavelineCommand? {
+/// `hearth_widget_command` from the Rust library, or nil outside the app process.
+private func hearthCommand() -> HearthCommand? {
     guard let process = dlopen(nil, RTLD_NOW),
-          let symbol = dlsym(process, "waveline_widget_command")
+          let symbol = dlsym(process, "hearth_widget_command")
     else { return nil }
-    return unsafeBitCast(symbol, to: WavelineCommand.self)
+    return unsafeBitCast(symbol, to: HearthCommand.self)
 }
 
 struct TransportIntent: AudioPlaybackIntent {
@@ -32,7 +32,7 @@ struct TransportIntent: AudioPlaybackIntent {
     init(command: Int32) { self.command = Int(command) }
 
     func perform() async throws -> some IntentResult {
-        if let run = wavelineCommand() {
+        if let run = hearthCommand() {
             // If iOS just launched the app for this tap, Flutter may still be opening the
             // engine; give it up to three seconds.
             for _ in 0..<30 {

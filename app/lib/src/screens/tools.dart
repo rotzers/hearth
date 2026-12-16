@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app.dart';
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 import '../widgets/common.dart';
 import 'album.dart';
 import 'track_list.dart';

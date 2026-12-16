@@ -4,7 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../app.dart';
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 import '../widgets/common.dart';
 import 'track_list.dart';
 

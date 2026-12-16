@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 
 /// Sync listening history, ratings, favourites, resume points and playlists between devices,
 /// with no account or server: through a shared folder, directly over Wi-Fi, or by file.
@@ -137,7 +137,7 @@ class _SyncScreenState extends State<SyncScreen> {
             },
           ),
           SwitchListTile(
-            title: const Text('Sync when Waveline starts'),
+            title: const Text('Sync when Hearth starts'),
             value: _auto,
             onChanged: _folder == null
                 ? null
@@ -209,8 +209,8 @@ class _SyncScreenState extends State<SyncScreen> {
             onTap: () => _run(() async {
               final dir = await FilePicker.platform.getDirectoryPath();
               if (dir == null) return 'Cancelled';
-              final name = _name.text.trim().isEmpty ? 'waveline' : _name.text.trim().replaceAll(RegExp(r'[^\w\- ]'), '_');
-              final path = '$dir/$name.waveline-sync.json';
+              final name = _name.text.trim().isEmpty ? 'hearth' : _name.text.trim().replaceAll(RegExp(r'[^\w\- ]'), '_');
+              final path = '$dir/$name.hearth-sync.json';
               await core.exportSyncFile(path: path);
               return 'Saved $path';
             }),

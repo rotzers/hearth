@@ -12,8 +12,13 @@ Legend: 🔴 required · 🟡 strongly recommended · ⚪ optional
 
 ### A1. 🔴 Choose the app's name and ID
 
-1. "Waveline" is a working name. Search app stores, GitHub and a trademark database (EUIPO,
-   USPTO) for conflicts before you build a following around it.
+1. The name is **Hearth**. No music app uses it, but other apps do (Hearth Display's family
+   organiser, a home-maintenance tracker, a cookbook), so:
+   - Check EUIPO and USPTO for registered "Hearth" marks in class 9 (software) before you build
+     a following around it.
+   - App store titles must be unique on Apple's store, so list it as **"Hearth Music"** (or
+     "Hearth: Music Player"). The name on the home screen can still be just "Hearth".
+   - Pick a GitHub repository name and, if you want one, a domain (`hearthmusic.app`, say).
 2. Choose an app ID you control: a reverse domain (`com.yourdomain`) or `io.github.yourname`.
    **An app ID can never change after the first store release.**
 3. Run, before anything else:
@@ -28,7 +33,7 @@ Legend: 🔴 required · 🟡 strongly recommended · ⚪ optional
 1. Create an empty repository (public, as required by F-Droid).
 2. Push the existing history:
    ```sh
-   git remote add origin git@github.com:yourname/waveline.git
+   git remote add origin git@github.com:yourname/hearth.git
    git push -u origin main
    ```
 3. Open the **Actions** tab. CI runs:

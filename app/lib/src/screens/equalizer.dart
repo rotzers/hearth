@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 
 class EqualizerScreen extends StatefulWidget {
   const EqualizerScreen({super.key});

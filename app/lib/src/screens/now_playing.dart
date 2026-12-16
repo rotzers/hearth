@@ -5,7 +5,7 @@ import '../controller.dart';
 import '../floating_lyrics.dart';
 import '../layout_prefs.dart';
 import '../mini_lyrics.dart';
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 import '../widgets/common.dart';
 import 'equalizer.dart';
 import 'lyrics_editor.dart';
@@ -74,7 +74,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       final ok = await f.setEnabled(!f.enabled);
                       if (!ok && !f.enabled && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                          content: Text('Allow "Display over other apps" for Waveline, then try again'),
+                          content: Text('Allow "Display over other apps" for Hearth, then try again'),
                         ));
                       }
                     case 'edit_lyrics':

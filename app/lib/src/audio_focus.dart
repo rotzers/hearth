@@ -4,7 +4,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
 import 'controller.dart';
-import 'rust/api/waveline.dart' as core;
+import 'rust/api/hearth.dart' as core;
 
 /// Mobile audio etiquette (Android, iOS):
 ///

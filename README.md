@@ -1,4 +1,4 @@
-# Waveline
+# Hearth
 
 A free, open-source music player for local files on Android, iOS, macOS, Windows and Linux.
 Gapless by default, with a parametric/graphic EQ, ReplayGain, crossfade, smart playlists and a
@@ -12,8 +12,8 @@ real library database. Flutter UI, Rust audio and library core. Licensed MPL-2.0
 
 | Path | What |
 | --- | --- |
-| `core/crates/waveline-core` | Rust core: decoding, gapless, DSP, playback engine, library, lyrics, app facade |
-| `core/crates/waveline-cli` | `waveline` command-line tool for trying the core without the app |
+| `core/crates/hearth-core` | Rust core: decoding, gapless, DSP, playback engine, library, lyrics, app facade |
+| `core/crates/hearth-cli` | `hearth` command-line tool for trying the core without the app |
 | `app/rust` | flutter_rust_bridge crate: the API the Flutter app calls |
 | `app/lib` | Flutter UI |
 | `app/native` | Kotlin and Swift that `flutter create` doesn't generate: home-screen widgets, floating lyrics overlay |
@@ -43,7 +43,7 @@ cargo deny check licenses     # no GPL/AGPL dependencies (App Store compatibilit
 
 ```sh
 cd core && cargo build --release
-W=./target/release/waveline
+W=./target/release/hearth
 
 $W play ~/Music/Album/*.flac --crossfade 0 --replaygain smart   # Enter=pause, n/p, +/-, q
 $W play a.mp3 b.opus --eq "Bass boost" --sleep-minutes 30
@@ -72,7 +72,7 @@ or the NDK for Android; Xcode for iOS/macOS; Visual Studio C++ for Windows;
 cd app && flutter run -d linux # or windows, macos, an Android or iOS device
 ```
 
-After changing `app/rust/src/api/waveline.rs`, regenerate bindings with
+After changing `app/rust/src/api/hearth.rs`, regenerate bindings with
 `cd app && flutter_rust_bridge_codegen generate`.
 
 ## Design notes
@@ -80,7 +80,7 @@ After changing `app/rust/src/api/waveline.rs`, regenerate bindings with
 - **One output stream, never reopened between tracks.** Tracks change inside the renderer, so
   gapless playback doesn't depend on the OS. Encoder delay/padding is trimmed for MP3 (LAME
   header), Vorbis, Opus (pre-skip), and AAC/ALAC in MP4 (`iTunSMPB` or edit list, parsed by
-  Waveline because Symphonia doesn't apply them).
+  Hearth because Symphonia doesn't apply them).
 - **The audio callback never blocks.** It only reads a lock-free ring buffer and atomics; pause
   and resume are 10 ms ramps inside the callback.
 - **Events are timed to what you hear.** Track-change events fire when the device actually

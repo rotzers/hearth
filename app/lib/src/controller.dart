@@ -6,7 +6,7 @@ import 'dart:io' show File, Platform;
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'rust/api/waveline.dart' as core;
+import 'rust/api/hearth.dart' as core;
 
 /// App-wide playback state. Polls the engine a few times a second (cheap, synchronous) and
 /// listens to its event stream for track changes and library updates.

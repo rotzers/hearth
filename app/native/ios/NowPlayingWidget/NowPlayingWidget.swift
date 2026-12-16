@@ -8,7 +8,7 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-let wavelineAppGroup = "group.dev.waveline.waveline"
+let hearthAppGroup = "group.dev.hearth.hearth"
 
 struct NowPlayingEntry: TimelineEntry {
     let date: Date
@@ -22,7 +22,7 @@ struct NowPlayingEntry: TimelineEntry {
         date: .now, title: "Song title", artist: "Artist", line: "", playing: true, art: nil)
 
     static func load() -> NowPlayingEntry {
-        let d = UserDefaults(suiteName: wavelineAppGroup)
+        let d = UserDefaults(suiteName: hearthAppGroup)
         let art = d?.string(forKey: "art").flatMap { path -> UIImage? in
             guard FileManager.default.fileExists(atPath: path) else { return nil }
             return UIImage(contentsOfFile: path)
@@ -144,7 +144,7 @@ struct NowPlayingWidget: Widget {
         StaticConfiguration(kind: kind, provider: NowPlayingProvider()) { entry in
             NowPlayingView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
-                .widgetURL(URL(string: "waveline://now-playing"))
+                .widgetURL(URL(string: "hearth://now-playing"))
         }
         .configurationDisplayName("Now playing")
         .description("What's playing, with play/pause and skip.")
@@ -153,7 +153,7 @@ struct NowPlayingWidget: Widget {
 }
 
 @main
-struct WavelineWidgets: WidgetBundle {
+struct HearthWidgets: WidgetBundle {
     var body: some Widget {
         NowPlayingWidget()
     }

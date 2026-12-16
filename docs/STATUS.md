@@ -77,6 +77,6 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 5. Flutter 3.50 deprecated the built-in Material library in favour of a separate package; move
    the imports over before it is removed.
 6. Check sonic analysis on real music: tempo and key were tuned on synthetic signals, which are
-   cleaner than recordings (`waveline analyze *.flac` prints what it finds).
+   cleaner than recordings (`hearth analyze *.flac` prints what it finds).
 7. Try sync between two real devices with different file layouts; matching relies on tags, so
    badly tagged files only sync if they're tagged the same everywhere.

@@ -24,7 +24,7 @@ fi
 cd "$APP"
 
 echo "== Platform folders"
-flutter create --org dev.waveline --project-name waveline \
+flutter create --org dev.hearth --project-name hearth \
   --platforms android,ios,linux,macos,windows . >/dev/null
 # The template's sample test references a counter app that doesn't exist here.
 rm -f test/widget_test.dart
@@ -34,11 +34,11 @@ if [ ! -d rust_builder ]; then
   TMP="$(mktemp -d)"
   (
     cd "$TMP"
-    flutter create --org dev.waveline --project-name waveline waveline >/dev/null
-    cd waveline
+    flutter create --org dev.hearth --project-name hearth hearth >/dev/null
+    cd hearth
     flutter_rust_bridge_codegen integrate >/dev/null
   )
-  cp -R "$TMP/waveline/rust_builder" ./rust_builder
+  cp -R "$TMP/hearth/rust_builder" ./rust_builder
   rm -rf "$TMP"
 fi
 

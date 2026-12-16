@@ -1,12 +1,12 @@
 import 'package:audio_service/audio_service.dart';
 
 import 'controller.dart';
-import 'rust/api/waveline.dart' as core;
+import 'rust/api/hearth.dart' as core;
 
 /// Bridges the system media session (lock screen, notification, headset buttons, Android Auto,
 /// CarPlay) to the Rust engine. Audio itself is produced by Rust; this only mirrors state.
-class WavelineAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
-  WavelineAudioHandler(this._controller) {
+class HearthAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
+  HearthAudioHandler(this._controller) {
     _controller.addListener(_sync);
     _sync();
   }

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../controller.dart';
 import '../floating_lyrics.dart';
-import '../rust/api/waveline.dart' as core;
+import '../rust/api/hearth.dart' as core;
 import '../theme.dart';
 import 'equalizer.dart';
 import 'layout_settings.dart';
@@ -142,7 +142,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Restart to finish'),
-          content: const Text('Close Waveline completely and open it again. The backup is applied as it starts.'),
+          content: const Text('Close Hearth completely and open it again. The backup is applied as it starts.'),
           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
         ),
       );
@@ -225,7 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Back up library'),
               subtitle: const Text('Play history, ratings, playlists, EQ presets and settings in one file'),
               onTap: () async {
-                final dest = await FilePicker.platform.saveFile(fileName: 'waveline.wlbackup');
+                final dest = await FilePicker.platform.saveFile(fileName: 'hearth.hearthbackup');
                 if (dest != null) await core.backupLibrary(destPath: dest);
               },
             ),
@@ -375,7 +375,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               builder: (context, _) => Column(children: [
                 SwitchListTile(
                   title: const Text('Floating lyrics'),
-                  subtitle: const Text('Over other apps. Drag to move, double-tap to open Waveline, hold to close'),
+                  subtitle: const Text('Over other apps. Drag to move, double-tap to open Hearth, hold to close'),
                   value: scope.floating.enabled,
                   onChanged: (v) => scope.floating.setEnabled(v),
                 ),
@@ -480,7 +480,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LayoutSettingsScreen())),
           ),
           _Header('About', t),
-          ListTile(title: const Text('Waveline'), subtitle: Text('Core ${core.coreVersion()} · MPL-2.0')),
+          ListTile(title: const Text('Hearth'), subtitle: Text('Core ${core.coreVersion()} · MPL-2.0')),
         ]);
       },
     );

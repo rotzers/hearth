@@ -94,7 +94,7 @@ jobs:
         with:
           ndk-version: r27c
       - run: cargo install cargo-ndk
-      - run: cargo ndk -t arm64-v8a build -p waveline-core
+      - run: cargo ndk -t arm64-v8a build -p hearth-core
         working-directory: core
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
@@ -107,5 +107,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
-      - run: cargo build -p waveline-core --target aarch64-apple-ios
+      - run: cargo build -p hearth-core --target aarch64-apple-ios
         working-directory: core

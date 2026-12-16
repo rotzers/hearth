@@ -11,7 +11,7 @@ import 'src/floating_lyrics.dart';
 import 'src/layout_prefs.dart';
 import 'src/screens/sync.dart';
 import 'src/media_handler.dart';
-import 'src/rust/api/waveline.dart' as core;
+import 'src/rust/api/hearth.dart' as core;
 import 'src/rust/frb_generated.dart';
 import 'src/theme.dart';
 import 'src/widget_publisher.dart';
@@ -34,9 +34,9 @@ Future<void> main() async {
   // Lock screen, notification, headset buttons, Android Auto and CarPlay browsing.
   if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
     await AudioService.init(
-      builder: () => WavelineAudioHandler(controller),
+      builder: () => HearthAudioHandler(controller),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'dev.waveline.playback',
+        androidNotificationChannelId: 'dev.hearth.playback',
         androidNotificationChannelName: 'Playback',
         androidNotificationOngoing: true,
         androidStopForegroundOnPause: true,
@@ -58,5 +58,5 @@ Future<void> main() async {
   await theme.load();
   final layout = LayoutPrefs();
   await layout.load();
-  runApp(WavelineApp(controller: controller, theme: theme, floating: floating, layout: layout));
+  runApp(HearthApp(controller: controller, theme: theme, floating: floating, layout: layout));
 }
