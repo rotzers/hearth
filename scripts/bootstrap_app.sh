@@ -14,7 +14,25 @@ APP="$ROOT/app"
 need() { command -v "$1" >/dev/null 2>&1 || { echo "error: '$1' not found. $2" >&2; exit 1; }; }
 need flutter "Install Flutter 3.50 or newer: https://docs.flutter.dev/get-started/install"
 need cargo "Install Rust: https://rustup.rs"
-need python3 "Python 3 is needed for the platform setup script."
+# Python: `python3` on Linux/macOS, `python` or `py` on Windows. Windows also has a fake
+# `python3` that only opens the Microsoft Store, so check that each candidate really runs.
+PY=""
+for c in python3 python py; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    PY="$c"; break
+  fi
+done
+[ -n "$PY" ] || { echo "error: Python 3.8+ not found. Install it from https://www.python.org" >&2; exit 1; }
+
+# Run a noisy command quietly, but show everything it printed if it fails.
+quiet() {
+  local out
+  if ! out=$("$@" 2>&1); then
+    echo "$out" >&2
+    echo "error: '$*' failed (output above)" >&2
+    return 1
+  fi
+}
 
 if ! flutter_rust_bridge_codegen --version 2>/dev/null | grep -q "$FRB_VERSION"; then
   echo "Installing flutter_rust_bridge_codegen $FRB_VERSION…"
@@ -24,8 +42,9 @@ fi
 cd "$APP"
 
 echo "== Platform folders"
-flutter create --org io.github.rotzers --project-name hearth \
-  --platforms android,ios,linux,macos,windows . >/dev/null
+# --no-pub: pubspec.yaml refers to rust_builder, which is only added in the next step.
+quiet flutter create --no-pub --org io.github.rotzers --project-name hearth \
+  --platforms android,ios,linux,macos,windows .
 # The template's sample test references a counter app that doesn't exist here.
 rm -f test/widget_test.dart
 
@@ -34,16 +53,16 @@ if [ ! -d rust_builder ]; then
   TMP="$(mktemp -d)"
   (
     cd "$TMP"
-    flutter create --org io.github.rotzers --project-name hearth hearth >/dev/null
+    quiet flutter create --org io.github.rotzers --project-name hearth hearth
     cd hearth
-    flutter_rust_bridge_codegen integrate >/dev/null
+    quiet flutter_rust_bridge_codegen integrate
   )
   cp -R "$TMP/hearth/rust_builder" ./rust_builder
   rm -rf "$TMP"
 fi
 
 echo "== Platform setup"
-python3 "$ROOT/scripts/platform_setup.py"
+"$PY" "$ROOT/scripts/platform_setup.py"
 
 echo "== Dart packages"
 flutter pub get
