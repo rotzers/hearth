@@ -1,8 +1,8 @@
 # Implementation status
 
-As of 3 December 2026 (Phases 1–4 written). "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
-written but **not yet compiled or run** (the development sandbox could not install Flutter).
-The same goes for the Kotlin and Swift files in `app/native` (widgets, floating lyrics).
+As of 16 December 2026 (Phases 1–4 written). "Core" = implemented in Rust and covered by tests. "App" = Flutter UI
+written; it builds and starts on Windows (debug), but **its features are not yet tested**.
+The Kotlin and Swift files in `app/native` (widgets, floating lyrics) are not yet compiled or run.
 
 ## Month-1 spike (go/no-go gate)
 
@@ -13,7 +13,7 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 | Gapless with resampling (44.1 → 48 kHz) | Exact output length, join error < 1% |
 | Sample-accurate seek (lossless) | Done |
 | Output through cpal | Verified on Linux (ALSA); Windows/macOS/Android/iOS compile in CI only |
-| Flutter ↔ Rust bridge on 5 platforms | Bridge crate compiles; app not yet built |
+| Flutter ↔ Rust bridge on 5 platforms | Windows: app builds, starts and opens the library through the bridge. Other platforms not yet run |
 | Background playback, locked screen (Android/iOS) | **Not verified.** Needs a device |
 | Lock-screen controls on each platform | Linux MPRIS verified end to end over D-Bus (automated test). Windows SMTC compiles, not run. Android/iOS/macOS wired via audio_service, not run |
 
@@ -66,9 +66,9 @@ The same goes for the Kotlin and Swift files in `app/native` (widgets, floating 
 
 ## Next steps
 
-1. Push to GitHub: the CI's "Flutter app" job runs `flutter analyze` and a Linux build, the
-   first time the Dart side is compiled anywhere. Then run `scripts/bootstrap_app.sh` locally
-   and fix whatever the first `flutter run` reports. See docs/GETTING_STARTED.md.
+1. Try the app on Windows with real music: scan a folder, play, gapless, EQ, lyrics. Check that
+   CI's "Flutter app" job (`flutter analyze` and a Linux build) passes. See
+   docs/GETTING_STARTED.md.
 2. Do the spike's device checks: 30 minutes of locked-screen playback with a phone call
    interruption on Android and iOS.
 3. Check Windows media controls (SMTC) on a real Windows machine: media overlay, keyboard media

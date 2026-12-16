@@ -8,6 +8,7 @@ iOS:     background audio, Files-app sharing so users can copy music into the ap
          WidgetKit extension sources (app/native/ios). Adding the extension target is a
          one-time step in Xcode: see docs/WIDGETS.md.
 macOS:   user-selected folder access, network client (opt-in lyrics) and server (LAN remote).
+Windows: shorter Rust build folder, to stay under the 260-character path limit.
 """
 
 import pathlib
@@ -216,10 +217,28 @@ def macos() -> None:
     patch(APP / "macos/Runner/Release.entitlements", ent)
 
 
+def windows() -> None:
+    print("Windows")
+
+    def cargokit(s: str) -> str:
+        # Cargokit's default folder (plugins/rust_lib_hearth/cargokit_build) is nested so deeply
+        # that libopus's CMake checks pass 260 characters and MSBuild fails with MSB6003.
+        default = '    set(CARGOKIT_TEMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/cargokit_build")\n'
+        short = '    if (WIN32)\n        set(CARGOKIT_TEMP_DIR "${CMAKE_BINARY_DIR}/ck")\n    endif()\n'
+        if short in s:
+            return s
+        if default not in s:
+            sys.exit("cargokit.cmake has changed: update windows() in platform_setup.py")
+        return s.replace(default, default + short, 1)
+
+    patch(APP / "rust_builder/cargokit/cmake/cargokit.cmake", cargokit)
+
+
 if __name__ == "__main__":
     if not (APP / "pubspec.yaml").exists():
         sys.exit(f"app not found at {APP}")
     android()
     ios()
     macos()
+    windows()
     print("Done.")
