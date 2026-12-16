@@ -1,8 +1,8 @@
-import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' as frb show Int64List;
 
 import '../app.dart';
 import '../rust/api/hearth.dart' as core;
@@ -20,7 +20,8 @@ String formatDuration(double secs) {
 
 /// Small LRU cache of cover images keyed by track id.
 class _ArtCache {
-  static final _map = LinkedHashMap<int, Future<Uint8List?>>();
+  // Map literals keep insertion order, which the LRU eviction below relies on.
+  static final _map = <int, Future<Uint8List?>>{};
 
   static Future<Uint8List?> get(int trackId) {
     final hit = _map.remove(trackId);
@@ -190,7 +191,7 @@ Future<void> showTagEditor(BuildContext context, List<core.TrackDto> tracks) asy
   });
   if (changes.isEmpty) return;
   try {
-    await core.editTags(trackIds: Int64List.fromList(tracks.map((t) => t.id).toList()), changes: changes);
+    await core.editTags(trackIds: frb.Int64List.fromList(tracks.map((t) => t.id).toList()), changes: changes);
     if (context.mounted) AppScope.of(context).controller.libraryVersion.value++;
   } catch (e) {
     if (context.mounted) {

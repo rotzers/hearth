@@ -10,3 +10,7 @@
 *.db-journal
 /out/
 __pycache__/
+
+# Personal Claude Code notes and settings (never committed)
+CLAUDE.local.md
+.claude/settings.local.json

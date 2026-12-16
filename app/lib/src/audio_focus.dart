@@ -1,3 +1,7 @@
+// audio_session marks AudioDeviceType as experimental, but it's the only way to tell headphones
+// from speakers. If the package changes it, this file stops compiling, which we'd notice.
+// ignore_for_file: experimental_member_use
+
 import 'dart:async';
 
 import 'package:audio_session/audio_session.dart';

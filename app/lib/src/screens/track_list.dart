@@ -1,6 +1,6 @@
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' as frb show Int64List;
 
 import '../app.dart';
 import '../controller.dart';
@@ -106,7 +106,7 @@ class DuplicatesScreen extends StatelessWidget {
                     alignment: Alignment.centerRight,
                     child: TextButton(
                       onPressed: () async {
-                        await core.mergeDuplicates(keep: g.first.id, others: Int64List.fromList(g.skip(1).map((t) => t.id).toList()));
+                        await core.mergeDuplicates(keep: g.first.id, others: frb.Int64List.fromList(g.skip(1).map((t) => t.id).toList()));
                         c.libraryVersion.value++;
                       },
                       child: const Text('Merge history into best copy'),

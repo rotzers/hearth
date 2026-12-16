@@ -85,14 +85,14 @@ class _ToolsScreenState extends State<ToolsScreen> {
               isThreeLine: true,
               enabled: analysing || (!busy && left != 0),
               trailing: analysing
-                  ? TextButton(onPressed: core.cancelJobs, child: const Text('Stop'))
+                  ? const TextButton(onPressed: core.cancelJobs, child: Text('Stop'))
                   : null,
               onTap: analysing
                   ? null
                   : () => _run('Sound analysis', () async {
                         final r = await core.analyzeLibrary(threads: 0);
                         if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
                           content: Text('${r.analyzed} tracks analysed${r.failed.isEmpty ? '' : ', ${r.failed.length} failed'}'),
                         ));
                         setState(() => _coverage = core.analysisCoverage());
@@ -115,7 +115,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
           onTap: () => _run('Loudness scan', () async {
             final r = await core.scanLoudness(onlyMissing: true, writeTags: true);
             if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
               content: Text('${r.tracksScanned} tracks measured, ${r.tagsWritten} tagged'
                   '${r.failed.isEmpty ? '' : ', ${r.failed.length} failed'}'),
             ));

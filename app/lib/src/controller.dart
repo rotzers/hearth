@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'dart:io' show File, Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' as frb show Int64List;
 
 import 'rust/api/hearth.dart' as core;
 
@@ -167,7 +167,7 @@ class PlayerController extends ChangeNotifier {
   // ----- actions ------------------------------------------------------------------------------
 
   Future<void> playTracks(List<int> ids, int start) async {
-    await core.playTracks(trackIds: Int64List.fromList(ids), start: start);
+    await core.playTracks(trackIds: frb.Int64List.fromList(ids), start: start);
     await refreshQueue();
   }
 
@@ -177,7 +177,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> enqueue(List<int> ids, {required bool next}) async {
-    await core.enqueue(trackIds: Int64List.fromList(ids), next: next);
+    await core.enqueue(trackIds: frb.Int64List.fromList(ids), next: next);
     await refreshQueue();
     messages.add(next ? 'Playing next' : 'Added to queue');
   }

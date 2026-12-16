@@ -213,7 +213,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChangeEnd: (v) => _saveScan(_copyScan(scan, minDuration: v)),
               ),
             ),
-            ListTile(leading: const Icon(Icons.refresh), title: const Text('Rescan library'), onTap: core.scanLibrary),
+            const ListTile(leading: Icon(Icons.refresh), title: Text('Rescan library'), onTap: core.scanLibrary),
             ListTile(
               leading: const Icon(Icons.health_and_safety_outlined),
               title: const Text('Library tools'),

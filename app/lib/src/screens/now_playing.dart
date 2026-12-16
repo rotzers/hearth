@@ -26,12 +26,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   Future<void> _editLyrics(BuildContext context, core.QueueEntryDto cur, double? duration) async {
     final id = cur.trackId;
     if (id == null) return;
+    final controller = AppScope.of(context).controller;
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => LyricsEditorScreen(trackId: id, title: cur.title, durationSecs: duration),
     ));
     if (saved == true) {
-      await AppScope.of(context).controller.reloadLyrics();
-      setState(() => _lyricsVersion++);
+      await controller.reloadLyrics();
+      if (mounted) setState(() => _lyricsVersion++);
     }
   }
 
