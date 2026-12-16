@@ -1201,8 +1201,8 @@ mod tests {
         let version: i32 = lib.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(version, SCHEMA_VERSION);
         assert_eq!(lib.features_coverage().unwrap(), (0, 1));
-        // Opening again changes nothing.
-        let t = lib.track_by_path(Path::new("/m/a.flac")).unwrap().unwrap();
+        // The row is still readable. By id: lookups by path use `\` on Windows, the row above has `/`.
+        let t = lib.tracks_by_ids(&[1]).unwrap().remove(0);
         assert_eq!(t.title, "A");
     }
 

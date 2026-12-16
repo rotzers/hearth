@@ -255,7 +255,7 @@ fn write_cover(
     Some(if s.starts_with('/') { format!("file://{s}") } else { format!("file:///{s}") })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "media-controls", target_os = "windows"))]
 fn window_handle(explicit: Option<usize>) -> Option<*mut std::ffi::c_void> {
     use windows::core::{w, PCWSTR};
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
@@ -266,7 +266,7 @@ fn window_handle(explicit: Option<usize>) -> Option<*mut std::ffi::c_void> {
     unsafe { FindWindowW(w!("FLUTTER_RUNNER_WIN32_WINDOW"), PCWSTR::null()) }.ok().map(|h| h.0)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(all(feature = "media-controls", target_os = "windows")))]
 #[allow(dead_code)]
 fn window_handle(_explicit: Option<usize>) -> Option<*mut std::ffi::c_void> {
     None

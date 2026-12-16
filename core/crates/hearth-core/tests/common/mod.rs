@@ -35,7 +35,12 @@ fn ffmpeg(args: &[&str]) {
     let tmp_s = tmp.to_string_lossy().into_owned();
     full.push(&tmp_s);
     run_ffmpeg(&full);
-    std::fs::rename(&tmp, out).unwrap();
+    if let Err(e) = std::fs::rename(&tmp, out) {
+        // Windows can't replace a file that's open: another test made this fixture first and is
+        // reading it. Theirs is complete, so use it.
+        let _ = std::fs::remove_file(&tmp);
+        assert!(out.exists(), "could not create {}: {e}", out.display());
+    }
 }
 
 fn run_ffmpeg(args: &[&str]) {
