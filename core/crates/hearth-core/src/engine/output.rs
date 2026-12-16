@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -144,6 +144,19 @@ impl Drop for NullOutput {
     }
 }
 
+/// When the simulated output should take its next 5 ms of audio. It paces against the clock because
+/// sleeps can last much longer than asked (macOS CI runners turn 5 ms into about 20): after a long
+/// one it catches up instead of running slow. More than 100 ms behind (a stall, or the computer
+/// slept), it drops the backlog and carries on from `now`.
+fn next_due(due: Instant, now: Instant) -> Instant {
+    let next = due + Duration::from_millis(5);
+    if now.saturating_duration_since(next) > Duration::from_millis(100) {
+        now
+    } else {
+        next
+    }
+}
+
 /// Consumes audio without a device. `realtime` paces it like a sound card; otherwise it pulls as
 /// fast as the producer can render (for tests).
 pub fn start_null(fmt: AudioFormat, realtime: bool, buffer_ms: u32, shared: Arc<OutputShared>) -> StartedOutput {
@@ -156,15 +169,13 @@ pub fn start_null(fmt: AudioFormat, realtime: bool, buffer_ms: u32, shared: Arc<
             let mut cb = CallbackState::new(consumer, shared, fmt);
             let period_frames = (fmt.sample_rate / 200) as usize; // 5 ms
             let mut buf = vec![0f32; period_frames * fmt.channels as usize];
-            // Pace against the clock: sleeps can last much longer than asked (macOS CI runners turn
-            // 5 ms into about 20), so after a long one, catch up instead of running slow.
-            let period = Duration::from_millis(5);
-            let mut due = std::time::Instant::now();
+            let mut due = Instant::now();
             while !stop2.load(Ordering::Acquire) {
                 cb.fill(&mut buf);
                 if realtime {
-                    due += period;
-                    std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
+                    let now = Instant::now();
+                    due = next_due(due, now);
+                    std::thread::sleep(due.saturating_duration_since(now));
                 } else {
                     std::thread::sleep(Duration::from_micros(200));
                 }
@@ -348,3 +359,18 @@ mod system {
 
 #[cfg(feature = "output-cpal")]
 pub use system::start as start_system;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_output_catches_up_but_drops_a_long_backlog() {
+        let ms = Duration::from_millis;
+        let t = Instant::now();
+        assert_eq!(next_due(t, t + ms(1)), t + ms(5), "on time");
+        assert_eq!(next_due(t, t + ms(20)), t + ms(5), "a late wake-up is caught up");
+        assert_eq!(next_due(t, t + ms(105)), t + ms(5), "100 ms behind is still caught up");
+        assert_eq!(next_due(t, t + ms(106)), t + ms(106), "further behind starts again from now");
+    }
+}
