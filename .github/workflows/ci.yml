@@ -32,7 +32,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev ffmpeg dbus libglib2.0-bin clang
       - name: Install ffmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        # The plain ffmpeg formula has no Vorbis encoder, which the tests need to make fixtures.
+        # ffmpeg-full is keg-only, so it has to be added to PATH.
+        run: |
+          brew install ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
       - name: Install ffmpeg (Windows)
         if: runner.os == 'Windows'
         run: choco install ffmpeg -y
