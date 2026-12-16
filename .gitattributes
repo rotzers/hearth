@@ -1,0 +1,2 @@
+# LF everywhere, on every OS, whatever core.autocrlf says. Git detects binary files itself.
+* text=auto eol=lf
