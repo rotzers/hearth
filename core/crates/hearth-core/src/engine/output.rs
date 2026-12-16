@@ -156,10 +156,15 @@ pub fn start_null(fmt: AudioFormat, realtime: bool, buffer_ms: u32, shared: Arc<
             let mut cb = CallbackState::new(consumer, shared, fmt);
             let period_frames = (fmt.sample_rate / 200) as usize; // 5 ms
             let mut buf = vec![0f32; period_frames * fmt.channels as usize];
+            // Pace against the clock: sleeps can last much longer than asked (macOS CI runners turn
+            // 5 ms into about 20), so after a long one, catch up instead of running slow.
+            let period = Duration::from_millis(5);
+            let mut due = std::time::Instant::now();
             while !stop2.load(Ordering::Acquire) {
                 cb.fill(&mut buf);
                 if realtime {
-                    std::thread::sleep(Duration::from_millis(5));
+                    due += period;
+                    std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
                 } else {
                     std::thread::sleep(Duration::from_micros(200));
                 }
